@@ -10,15 +10,15 @@ FastAPI + PostgreSQL (Neon-ready) + SQLAlchemy 2.x + Alembic backend for the uni
 
 - **Centralized Support Case Model**: Every confirmed student request creates **one** `SupportCase` with a unique non-guessable `case_reference` (`CASE-PS1-XXXXXX`). Multi-department collaboration uses `CaseDepartmentLink`, `CaseParticipant`, `CaseAssignment`, and `CaseActivity` on the same case—never duplicate cases per department.
 - **Role-Based & Department-Level Access Control**:
-  - Roles: `STUDENT`, `DEPARTMENT_STAFF`, `COORDINATOR`, `ADMIN`.
+  - Roles: `STUDENT`, `DEPARTMENT_STAFF`, `ADMIN`.
   - Knowing a `case_reference` alone never grants access.
   - `INTERNAL_DEPARTMENT` notes are isolated to the authoring department; `SHARED_DEPARTMENTS` updates coordinate across authorized participating departments; `STUDENT_VISIBLE` updates appear in the student's tracker.
-- **Replaceable External LLM Layer**:
+- **Dual-LLM Intake & Workflow Layer**:
   - Abstract `BaseLLMProvider` interface in `app/integrations/llm/base.py`.
-  - `MockLLMProvider` (`LLM_PROVIDER=mock`) for local development, explicitly tagged `is_mock=true`.
-  - `HTTPExternalLLMProvider` (`LLM_PROVIDER=http`) for OpenAI-compatible external endpoints, with safe fallback (`is_fallback=true`, `requires_human_review=true`) when unavailable.
-- **Database-Driven Departments & Routing Rules**:
-  - 5 seeded departments (`MENTAL_HEALTH`, `ACADEMIC_SUPPORT`, `FINANCIAL_AID`, `STUDENT_WELFARE`, `ACCESSIBILITY`) plus configurable services and `routing_rules`.
+  - `CHAT_LLM_PROVIDER=groq` (empathetic 1–5 question intake + silent summary) and `AGENT_LLM_PROVIDER=openai` (emergency detection, involved departments, and sequential workflow steps) via `HTTPExternalLLMProvider`.
+  - `MockLLMProvider` (`mock`) for deterministic offline development and testing, plus safe fallback (`is_fallback=true`, `requires_human_review=true`) when external APIs are unavailable.
+- **Database-Driven Departments & Sequential Workflow**:
+  - 10 seeded departments (`ACADEMIC_WELFARE`, `MENTAL_HEALTH`, `FINANCIAL_AID`, `GRIEVANCE_REDRESSAL`, `HEALTH_MEDICAL`, `HOSTEL_ACCOMMODATION`, `CAREER_PLACEMENT`, `WOMEN_GENDER_WELFARE`, `SPORTS_CULTURE`, `INCLUSIVITY_SAFETY`) plus `case_workflow_steps` handoff via `POST /api/v1/departments/me/cases/{case_reference}/workflow/complete-step`.
 
 ---
 
