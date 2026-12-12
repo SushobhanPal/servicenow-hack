@@ -11,11 +11,15 @@ export interface ChatMessage {
   created_at: string;
 }
 
+export type IntakePhase = "GATHERING_INFO" | "SUMMARIZED" | "CASE_SUBMITTED";
+
 export interface ChatSession {
   id: string;
   student_id: string;
   title: string | null;
   status: string;
+  intake_phase?: IntakePhase;
+  questions_asked_count?: number;
   latest_concern_summary: string | null;
   created_at: string;
   updated_at: string;
@@ -32,4 +36,8 @@ export interface ChatMessageExchangeResponse {
   assistant_message: ChatMessage | null;
   llm_provider: string | null;
   is_fallback: boolean;
+  intake_phase?: IntakePhase;
+  questions_asked_count?: number;
+  ready_for_triage?: boolean;
+  latest_triage?: TriageAssessment | null;
 }

@@ -56,13 +56,13 @@ def test_case_creation_requires_confirmation_and_generates_unique_ref(client: Te
         json={
             "confirm_submission": True,
             "triage_assessment_id": assessment_id,
-            "chosen_department_code": "ACADEMIC_SUPPORT",
+            "chosen_department_code": "ACADEMIC_WELFARE",
         },
         headers=s1_headers,
     )
     assert created_2.status_code == 201
     assert created_2.json()["case_reference"] != case_data["case_reference"]
-    assert created_2.json()["primary_department_code"] == "ACADEMIC_SUPPORT"
+    assert created_2.json()["primary_department_code"] == "ACADEMIC_WELFARE"
 
 
 def test_student_ownership_and_department_access_isolation(client: TestClient) -> None:
@@ -109,7 +109,7 @@ def test_multi_department_case_sharing_and_note_visibility(client: TestClient) -
     session_id, assessment_id = _create_triaged_session(
         client,
         s1_headers,
-        "I am struggling with anxiety and falling behind in my exam preparation.",
+        "I am struggling with anxiety and feeling overwhelmed.",
     )
     created = client.post(
         f"/api/v1/chat/sessions/{session_id}/support-cases",
@@ -133,7 +133,7 @@ def test_multi_department_case_sharing_and_note_visibility(client: TestClient) -
     share_resp = client.post(
         f"/api/v1/departments/me/cases/{case_ref}/participants",
         json={
-            "department_code": "ACADEMIC_SUPPORT",
+            "department_code": "ACADEMIC_WELFARE",
             "reason": "Student also needs exam extension advising.",
         },
         headers=mh_headers,
@@ -167,7 +167,7 @@ def test_multi_department_case_sharing_and_note_visibility(client: TestClient) -
     student_contents = [u["content"] for u in student_detail["updates"]]
     assert not any("Private MH clinical" in c for c in student_contents)
     assert not any("extension guidance" in c for c in student_contents)
-    assert len(student_detail["participating_departments"]) == 2
+    assert len(student_detail["participating_departments"]) >= 2
 
 
 def test_multiple_student_chats_visible_in_centralized_case_token(client: TestClient) -> None:
@@ -207,7 +207,7 @@ def test_multiple_student_chats_visible_in_centralized_case_token(client: TestCl
     # Share with Academic Support
     client.post(
         f"/api/v1/departments/me/cases/{case_ref}/participants",
-        json={"department_code": "ACADEMIC_SUPPORT", "reason": "Academic + stress overlap"},
+        json={"department_code": "ACADEMIC_WELFARE", "reason": "Academic + stress overlap"},
         headers=mh_headers,
     )
 

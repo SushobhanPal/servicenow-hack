@@ -12,6 +12,7 @@ from app.models.support_case import (
     CaseAssignment,
     CaseDepartmentLink,
     CaseParticipant,
+    CaseWorkflowStep,
     SupportCase,
 )
 from app.models.triage import TriageAssessment
@@ -23,6 +24,7 @@ __all__ = [
     "CaseAssignment",
     "CaseDepartmentLink",
     "CaseParticipant",
+    "CaseWorkflowStep",
     "ChatMessage",
     "ChatSession",
     "Department",

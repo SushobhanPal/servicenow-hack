@@ -12,7 +12,12 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.exceptions import AuthenticationError, PermissionDeniedError
 from app.core.security import decode_access_token
-from app.integrations.llm import BaseLLMProvider, get_llm_provider
+from app.integrations.llm import (
+    BaseLLMProvider,
+    get_agent_llm_provider,
+    get_chat_llm_provider,
+    get_llm_provider,
+)
 from app.models.enums import UserRole
 from app.models.user import User
 from app.services.auth_service import is_token_revoked
@@ -74,3 +79,11 @@ def require_roles(*allowed_roles: UserRole) -> Callable[[User], User]:
 
 def get_llm() -> BaseLLMProvider:
     return get_llm_provider()
+
+
+def get_chat_llm() -> BaseLLMProvider:
+    return get_chat_llm_provider()
+
+
+def get_agent_llm() -> BaseLLMProvider:
+    return get_agent_llm_provider()

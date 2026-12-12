@@ -17,6 +17,7 @@ export const departmentService = {
     if (filters?.status) params.status = filters.status;
     if (filters?.urgency) params.urgency = filters.urgency;
     if (filters?.overdue_only) params.overdue_only = filters.overdue_only;
+    if (filters?.emergency_only) params.emergency_only = filters.emergency_only;
 
     const { data } = await apiClient.get<SupportCaseStaff[]>(
       `/departments/${encodeURIComponent(departmentCode)}/cases`,

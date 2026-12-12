@@ -3,15 +3,16 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.config import get_settings
 from app.core.exceptions import NotFoundError, PermissionDeniedError
 from app.integrations.llm import (
     BaseLLMProvider,
     LLMProviderUnavailableError,
-    build_safe_fallback_result,
+    build_safe_intake_fallback_result,
 )
 from app.models.chat import ChatMessage, ChatSession
 from app.models.department import Department
-from app.models.enums import MessageSenderType
+from app.models.enums import IntakePhase, MessageSenderType
 from app.models.support_case import SupportCase
 from app.models.triage import TriageAssessment
 from app.models.user import User
@@ -21,9 +22,9 @@ from app.schemas.chat import (
     ChatSessionCreate,
     ChatSessionDetail,
 )
-from app.schemas.triage import LLMAnalyzeInput, LLMContextMessage
+from app.schemas.triage import IntakeTurnInput, LLMContextMessage, TriageAnalyzeRequest
 from app.services.audit_service import record_audit_event
-from app.services.triage_service import _to_assessment_read
+from app.services.triage_service import _to_assessment_read, analyze_session_concern
 
 
 def _get_owned_session(db: Session, student_id: uuid.UUID, session_id: uuid.UUID) -> ChatSession:
@@ -93,6 +94,8 @@ def get_student_session_detail(
         student_id=session.student_id,
         title=session.title,
         status=session.status,
+        intake_phase=session.intake_phase,
+        questions_asked_count=session.questions_asked_count,
         latest_concern_summary=session.latest_concern_summary,
         created_at=session.created_at,
         updated_at=session.updated_at,
@@ -171,13 +174,16 @@ def post_message_and_get_assistant_reply(
     session_id: uuid.UUID,
     content: str,
     llm_provider: BaseLLMProvider,
+    agent_llm_provider: BaseLLMProvider | None = None,
 ) -> ChatMessageExchangeResponse:
     session = _get_owned_session(db, student_id, session_id)
+    settings = get_settings()
+    max_questions = settings.MAX_INTAKE_QUESTIONS
 
     # Snapshot prior conversation before inserting the new message
     history = [
         LLMContextMessage(sender_type=m.sender_type.value, content=m.content)
-        for m in session.messages[-10:]
+        for m in session.messages[-12:]
     ]
 
     student_msg = ChatMessage(
@@ -192,31 +198,42 @@ def post_message_and_get_assistant_reply(
         db.scalars(select(Department.code).where(Department.is_active.is_(True))).all()
     )
 
-    llm_input = LLMAnalyzeInput(
+    intake_input = IntakeTurnInput(
         latest_message=student_msg.content,
         conversation_history=history,
+        questions_asked_count=session.questions_asked_count,
+        max_questions=max_questions,
+        force_summarize=False,
         available_department_codes=active_dept_codes,
     )
 
     try:
-        llm_result = llm_provider.analyze_concern(llm_input)
+        intake_result = llm_provider.conduct_intake_turn(intake_input)
     except LLMProviderUnavailableError as exc:
-        llm_result = build_safe_fallback_result(
+        intake_result = build_safe_intake_fallback_result(
             provider_name=llm_provider.provider_name,
+            latest_message=student_msg.content,
             reason=str(exc),
         )
+
+    output = intake_result.output
+    if output.asked_followup_question and not output.ready_for_triage:
+        session.questions_asked_count = min(session.questions_asked_count + 1, max_questions)
+
+    if output.problem_summary:
+        session.problem_summary = output.problem_summary
+        session.latest_concern_summary = output.problem_summary
 
     assistant_msg = ChatMessage(
         session_id=session.id,
         sender_type=MessageSenderType.ASSISTANT,
-        content=llm_result.structured.student_reply,
+        content=output.student_reply,
         metadata_json={
-            "llm_provider": llm_result.provider_name,
-            "is_mock": llm_result.is_mock,
-            "is_fallback": llm_result.is_fallback,
-            "concern_category": llm_result.structured.concern_category.value,
-            "urgency": llm_result.structured.urgency.value,
-            "suggested_department_code": llm_result.structured.suggested_department_code,
+            "llm_provider": intake_result.provider_name,
+            "is_mock": intake_result.is_mock,
+            "is_fallback": intake_result.is_fallback,
+            "asked_followup_question": output.asked_followup_question,
+            "ready_for_triage": output.ready_for_triage,
         },
     )
     db.add(assistant_msg)
@@ -224,15 +241,31 @@ def post_message_and_get_assistant_reply(
     if not session.title:
         snippet = student_msg.content[:72]
         session.title = snippet + ("..." if len(student_msg.content) > 72 else "")
-    session.latest_concern_summary = llm_result.structured.case_summary
 
-    db.commit()
+    latest_triage = None
+    if output.ready_for_triage:
+        session.intake_phase = IntakePhase.SUMMARIZED
+        db.commit()
+        latest_triage = analyze_session_concern(
+            db,
+            student_id=student_id,
+            payload=TriageAnalyzeRequest(session_id=session.id),
+            llm_provider=agent_llm_provider or llm_provider,
+        )
+    else:
+        db.commit()
+
+    db.refresh(session)
     db.refresh(student_msg)
     db.refresh(assistant_msg)
 
     return ChatMessageExchangeResponse(
         student_message=ChatMessageRead.model_validate(student_msg),
         assistant_message=ChatMessageRead.model_validate(assistant_msg),
-        llm_provider=llm_result.provider_name,
-        is_fallback=llm_result.is_fallback,
+        llm_provider=intake_result.provider_name,
+        is_fallback=intake_result.is_fallback,
+        intake_phase=session.intake_phase,
+        questions_asked_count=session.questions_asked_count,
+        ready_for_triage=output.ready_for_triage,
+        latest_triage=latest_triage,
     )

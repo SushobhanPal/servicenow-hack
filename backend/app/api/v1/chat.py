@@ -3,7 +3,7 @@ import uuid
 from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_llm, require_roles
+from app.api.deps import get_agent_llm, get_chat_llm, require_roles
 from app.core.database import get_db
 from app.integrations.llm import BaseLLMProvider
 from app.models.enums import UserRole
@@ -67,15 +67,17 @@ def send_message(
     payload: ChatMessageCreate,
     student: User = Depends(require_roles(UserRole.STUDENT)),
     db: Session = Depends(get_db),
-    llm_provider: BaseLLMProvider = Depends(get_llm),
+    chat_llm: BaseLLMProvider = Depends(get_chat_llm),
+    agent_llm: BaseLLMProvider = Depends(get_agent_llm),
 ) -> ChatMessageExchangeResponse:
-    """Store a student message and receive an external LLM assistant reply."""
+    """Store a student message, run empathetic intake (up to 5 questions), and auto-triage when ready."""
     return chat_service.post_message_and_get_assistant_reply(
         db,
         student_id=student.id,
         session_id=session_id,
         content=payload.content,
-        llm_provider=llm_provider,
+        llm_provider=chat_llm,
+        agent_llm_provider=agent_llm,
     )
 
 

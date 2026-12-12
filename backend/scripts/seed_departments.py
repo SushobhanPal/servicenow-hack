@@ -15,11 +15,33 @@ from app.models.enums import ConcernCategory, UrgencyLevel
 
 DEFAULT_DEPARTMENTS = [
     {
+        "code": "ACADEMIC_WELFARE",
+        "name": "Academic Welfare Department",
+        "description": "Academic advising, exam/assignment extensions, attendance waivers, and progression support.",
+        "eligibility_info": "All undergraduate and postgraduate students.",
+        "estimated_waiting_time": "1-2 business days",
+        "contact_email": "academic.welfare@university.example.edu",
+        "services": [
+            {
+                "name": "Extenuating Circumstances & Assessment Extensions",
+                "description": "Coursework extensions, deferred exams, and attendance waivers.",
+                "eligibility_info": "All enrolled students.",
+                "estimated_waiting_time": "1-2 business days",
+            },
+            {
+                "name": "Academic Advising & Study Support",
+                "description": "Course load adjustments, tutoring, and academic recovery plans.",
+                "eligibility_info": "All enrolled students.",
+                "estimated_waiting_time": "2-3 business days",
+            },
+        ],
+    },
+    {
         "code": "MENTAL_HEALTH",
-        "name": "Mental Health & Counselling",
+        "name": "Mental Health & Counselling Department",
         "description": "Confidential emotional wellbeing support, stress management, and counselling intake.",
         "eligibility_info": "All currently enrolled full-time and part-time university students.",
-        "estimated_waiting_time": "1-2 business days (same-day triage for urgent concerns)",
+        "estimated_waiting_time": "1-2 business days (immediate triage for emergencies)",
         "contact_email": "counselling@university.example.edu",
         "services": [
             {
@@ -32,37 +54,15 @@ DEFAULT_DEPARTMENTS = [
                 "name": "Urgent Wellbeing Escalation",
                 "description": "Priority human review for high-distress or time-sensitive wellbeing situations.",
                 "eligibility_info": "All enrolled students.",
-                "estimated_waiting_time": "Within 4 hours during campus hours",
-            },
-        ],
-    },
-    {
-        "code": "ACADEMIC_SUPPORT",
-        "name": "Academic Support",
-        "description": "Academic advising, assessment extension guidance, study skills, and progression support.",
-        "eligibility_info": "All undergraduate and postgraduate students.",
-        "estimated_waiting_time": "1-3 business days",
-        "contact_email": "academic.support@university.example.edu",
-        "services": [
-            {
-                "name": "Academic Advising & Extenuating Circumstances",
-                "description": "Guidance on coursework extensions, deferred assessments, and study plans.",
-                "eligibility_info": "All enrolled students.",
-                "estimated_waiting_time": "1-2 business days",
-            },
-            {
-                "name": "Peer Tutoring & Study Skills Coaching",
-                "description": "Targeted tutoring and academic writing workshops.",
-                "eligibility_info": "All enrolled students.",
-                "estimated_waiting_time": "2-3 business days",
+                "estimated_waiting_time": "Within 2 hours for emergencies",
             },
         ],
     },
     {
         "code": "FINANCIAL_AID",
-        "name": "Financial Aid & Assistance",
+        "name": "Financial Aid & Scholarship Department",
         "description": "Emergency bursaries, tuition payment plans, scholarships, and cost-of-living guidance.",
-        "eligibility_info": "Enrolled students experiencing financial hardship or tuition questions.",
+        "eligibility_info": "Enrolled students experiencing financial hardship or scholarship/fee questions.",
         "estimated_waiting_time": "2-3 business days",
         "contact_email": "financial.aid@university.example.edu",
         "services": [
@@ -73,53 +73,127 @@ DEFAULT_DEPARTMENTS = [
                 "estimated_waiting_time": "1-2 business days",
             },
             {
-                "name": "Tuition & Fee Payment Plan Advising",
-                "description": "Flexible installment scheduling and scholarship guidance.",
+                "name": "Scholarship & Tuition Payment Plan Advising",
+                "description": "Flexible installment scheduling, fee waivers, and scholarship guidance.",
                 "eligibility_info": "All enrolled students.",
                 "estimated_waiting_time": "2-3 business days",
             },
         ],
     },
     {
-        "code": "STUDENT_WELFARE",
-        "name": "Student Welfare & Personal Support",
-        "description": "Practical student support covering housing, personal safety, visas, and general welfare.",
-        "eligibility_info": "All university students, including international and residential students.",
-        "estimated_waiting_time": "1-2 business days",
-        "contact_email": "welfare@university.example.edu",
+        "code": "GRIEVANCE_REDRESSAL",
+        "name": "Grievance Redressal Department",
+        "description": "Formal student complaints, grade/policy appeals, and fair dispute resolution.",
+        "eligibility_info": "All enrolled students.",
+        "estimated_waiting_time": "2-4 business days",
+        "contact_email": "grievance@university.example.edu",
         "services": [
             {
-                "name": "Student Welfare Case Coordination",
-                "description": "Holistic personal, housing, and campus life support.",
+                "name": "Formal Complaint & Appeal Intake",
+                "description": "Impartial review of academic, administrative, or service grievances.",
                 "eligibility_info": "All enrolled students.",
-                "estimated_waiting_time": "1 business day",
-            },
-            {
-                "name": "Accommodation & Safety Support",
-                "description": "Assistance with urgent housing disputes or personal safety concerns.",
-                "eligibility_info": "All enrolled students.",
-                "estimated_waiting_time": "Same day for urgent safety/housing cases",
+                "estimated_waiting_time": "2-4 business days",
             },
         ],
     },
     {
-        "code": "ACCESSIBILITY",
-        "name": "Accessibility & Inclusion",
-        "description": "Reasonable academic adjustments, assistive technology, and inclusive learning plans.",
-        "eligibility_info": "Students with disabilities, chronic health conditions, or neurodivergent learning needs.",
-        "estimated_waiting_time": "2-4 business days",
-        "contact_email": "accessibility@university.example.edu",
+        "code": "HEALTH_MEDICAL",
+        "name": "Health & Medical Support Department",
+        "description": "Campus clinic care, medical certificates, urgent health triage, and hospital coordination.",
+        "eligibility_info": "All enrolled students.",
+        "estimated_waiting_time": "Same day (immediate for medical emergencies)",
+        "contact_email": "health.medical@university.example.edu",
         "services": [
             {
-                "name": "Individual Learning & Exam Adjustments",
-                "description": "Setup of exam extra time, alternative formats, and classroom accommodations.",
-                "eligibility_info": "Students requesting disability or health-related adjustments.",
-                "estimated_waiting_time": "2-4 business days",
+                "name": "Campus Medical Triage & Clinic Support",
+                "description": "Medical consultation, illness documentation, and emergency care coordination.",
+                "eligibility_info": "All enrolled students.",
+                "estimated_waiting_time": "Same day",
+            },
+        ],
+    },
+    {
+        "code": "HOSTEL_ACCOMMODATION",
+        "name": "Hostel & Accommodation Department",
+        "description": "Campus housing, room allocations, roommate disputes, mess/facility issues, and emergency shelter.",
+        "eligibility_info": "Residential and off-campus students seeking accommodation support.",
+        "estimated_waiting_time": "1-2 business days",
+        "contact_email": "hostel@university.example.edu",
+        "services": [
+            {
+                "name": "Hostel Allocation & Urgent Housing Support",
+                "description": "Room transfers, emergency accommodation, and residential welfare.",
+                "eligibility_info": "All enrolled students.",
+                "estimated_waiting_time": "1 business day (same day for urgent housing)",
+            },
+        ],
+    },
+    {
+        "code": "CAREER_PLACEMENT",
+        "name": "Career Development & Placement Department",
+        "description": "Internships, campus placements, resume reviews, and career counselling.",
+        "eligibility_info": "All enrolled students.",
+        "estimated_waiting_time": "2-3 business days",
+        "contact_email": "careers@university.example.edu",
+        "services": [
+            {
+                "name": "Placement & Internship Advising",
+                "description": "Support for placement eligibility, recruiter issues, and career readiness.",
+                "eligibility_info": "All enrolled students.",
+                "estimated_waiting_time": "2-3 business days",
+            },
+        ],
+    },
+    {
+        "code": "WOMEN_GENDER_WELFARE",
+        "name": "Women & Gender Welfare Department",
+        "description": "Confidential support for gender-based safety, POSH/harassment concerns, and women's welfare.",
+        "eligibility_info": "All students seeking gender-sensitive support or safety intervention.",
+        "estimated_waiting_time": "Same day (immediate for safety emergencies)",
+        "contact_email": "women.welfare@university.example.edu",
+        "services": [
+            {
+                "name": "Confidential Safety & Gender Welfare Support",
+                "description": "Immediate protective support, counselling coordination, and committee referral.",
+                "eligibility_info": "All enrolled students.",
+                "estimated_waiting_time": "Same day",
+            },
+        ],
+    },
+    {
+        "code": "SPORTS_CULTURE",
+        "name": "Sports, Culture & Student Engagement Department",
+        "description": "Student clubs, sports teams, cultural events, travel grants, and activity leave.",
+        "eligibility_info": "All enrolled students.",
+        "estimated_waiting_time": "2-3 business days",
+        "contact_email": "sports.culture@university.example.edu",
+        "services": [
+            {
+                "name": "Sports & Cultural Participation Support",
+                "description": "Event approvals, sports facilities, and student club coordination.",
+                "eligibility_info": "All enrolled students.",
+                "estimated_waiting_time": "2-3 business days",
+            },
+        ],
+    },
+    {
+        "code": "INCLUSIVITY_SAFETY",
+        "name": "Inclusivity, Safety & Social Welfare Department",
+        "description": "Campus safety, anti-ragging, accessibility adjustments, disability support, and social inclusion.",
+        "eligibility_info": "All university students.",
+        "estimated_waiting_time": "1-2 business days (immediate for safety/ragging emergencies)",
+        "contact_email": "inclusivity.safety@university.example.edu",
+        "services": [
+            {
+                "name": "Campus Safety & Anti-Ragging Response",
+                "description": "Urgent intervention for bullying, ragging, discrimination, or campus safety threats.",
+                "eligibility_info": "All enrolled students.",
+                "estimated_waiting_time": "Immediate / Same day",
             },
             {
-                "name": "Assistive Technology Consultation",
-                "description": "Access to screen readers, captioning, and adaptive study tools.",
-                "eligibility_info": "All eligible students.",
+                "name": "Accessibility & Learning Adjustments",
+                "description": "Exam accommodations, assistive tools, and inclusive campus access.",
+                "eligibility_info": "Students with disabilities or chronic health needs.",
                 "estimated_waiting_time": "2-3 business days",
             },
         ],
@@ -132,7 +206,7 @@ DEFAULT_ROUTING_RULES = [
         "concern_category": ConcernCategory.MENTAL_HEALTH,
         "min_urgency": UrgencyLevel.HIGH,
         "target_code": "MENTAL_HEALTH",
-        "secondary_codes": ["STUDENT_WELFARE"],
+        "secondary_codes": ["INCLUSIVITY_SAFETY"],
         "priority": 10,
         "force_human_review": True,
         "escalate_to_urgency": UrgencyLevel.HIGH,
@@ -150,10 +224,10 @@ DEFAULT_ROUTING_RULES = [
         "keywords": [],
     },
     {
-        "name": "Standard Academic Support Routing",
-        "concern_category": ConcernCategory.ACADEMIC_SUPPORT,
+        "name": "Standard Academic Welfare Routing",
+        "concern_category": ConcernCategory.ACADEMIC_WELFARE,
         "min_urgency": UrgencyLevel.LOW,
-        "target_code": "ACADEMIC_SUPPORT",
+        "target_code": "ACADEMIC_WELFARE",
         "secondary_codes": [],
         "priority": 50,
         "force_human_review": False,
@@ -172,10 +246,10 @@ DEFAULT_ROUTING_RULES = [
         "keywords": [],
     },
     {
-        "name": "Standard Student Welfare Routing",
-        "concern_category": ConcernCategory.STUDENT_WELFARE,
+        "name": "Standard Grievance Redressal Routing",
+        "concern_category": ConcernCategory.GRIEVANCE_REDRESSAL,
         "min_urgency": UrgencyLevel.LOW,
-        "target_code": "STUDENT_WELFARE",
+        "target_code": "GRIEVANCE_REDRESSAL",
         "secondary_codes": [],
         "priority": 50,
         "force_human_review": False,
@@ -183,21 +257,76 @@ DEFAULT_ROUTING_RULES = [
         "keywords": [],
     },
     {
-        "name": "Standard Accessibility Routing",
-        "concern_category": ConcernCategory.ACCESSIBILITY,
+        "name": "Standard Health & Medical Routing",
+        "concern_category": ConcernCategory.HEALTH_MEDICAL,
         "min_urgency": UrgencyLevel.LOW,
-        "target_code": "ACCESSIBILITY",
-        "secondary_codes": ["ACADEMIC_SUPPORT"],
+        "target_code": "HEALTH_MEDICAL",
+        "secondary_codes": [],
+        "priority": 40,
+        "force_human_review": False,
+        "escalate_to_urgency": None,
+        "keywords": [],
+    },
+    {
+        "name": "Standard Hostel & Accommodation Routing",
+        "concern_category": ConcernCategory.HOSTEL_ACCOMMODATION,
+        "min_urgency": UrgencyLevel.LOW,
+        "target_code": "HOSTEL_ACCOMMODATION",
+        "secondary_codes": [],
         "priority": 50,
         "force_human_review": False,
         "escalate_to_urgency": None,
         "keywords": [],
     },
     {
-        "name": "General Fallback Welfare Routing",
+        "name": "Standard Career & Placement Routing",
+        "concern_category": ConcernCategory.CAREER_PLACEMENT,
+        "min_urgency": UrgencyLevel.LOW,
+        "target_code": "CAREER_PLACEMENT",
+        "secondary_codes": [],
+        "priority": 50,
+        "force_human_review": False,
+        "escalate_to_urgency": None,
+        "keywords": [],
+    },
+    {
+        "name": "Standard Women & Gender Welfare Routing",
+        "concern_category": ConcernCategory.WOMEN_GENDER_WELFARE,
+        "min_urgency": UrgencyLevel.LOW,
+        "target_code": "WOMEN_GENDER_WELFARE",
+        "secondary_codes": ["INCLUSIVITY_SAFETY"],
+        "priority": 30,
+        "force_human_review": True,
+        "escalate_to_urgency": None,
+        "keywords": [],
+    },
+    {
+        "name": "Standard Sports & Culture Routing",
+        "concern_category": ConcernCategory.SPORTS_CULTURE,
+        "min_urgency": UrgencyLevel.LOW,
+        "target_code": "SPORTS_CULTURE",
+        "secondary_codes": [],
+        "priority": 50,
+        "force_human_review": False,
+        "escalate_to_urgency": None,
+        "keywords": [],
+    },
+    {
+        "name": "Standard Inclusivity & Safety Routing",
+        "concern_category": ConcernCategory.INCLUSIVITY_SAFETY,
+        "min_urgency": UrgencyLevel.LOW,
+        "target_code": "INCLUSIVITY_SAFETY",
+        "secondary_codes": [],
+        "priority": 40,
+        "force_human_review": False,
+        "escalate_to_urgency": None,
+        "keywords": [],
+    },
+    {
+        "name": "General Fallback Safety & Welfare Routing",
         "concern_category": ConcernCategory.OTHER,
         "min_urgency": UrgencyLevel.LOW,
-        "target_code": "STUDENT_WELFARE",
+        "target_code": "INCLUSIVITY_SAFETY",
         "secondary_codes": [],
         "priority": 90,
         "force_human_review": False,
@@ -208,7 +337,7 @@ DEFAULT_ROUTING_RULES = [
 
 
 def seed_departments_and_rules(db: Session) -> dict[str, Department]:
-    """Idempotently seed the 5 configurable departments, services, and routing rules."""
+    """Idempotently seed all 10 university departments, services, and routing rules."""
     dept_map: dict[str, Department] = {}
 
     for item in DEFAULT_DEPARTMENTS:
@@ -225,6 +354,10 @@ def seed_departments_and_rules(db: Session) -> dict[str, Department]:
             )
             db.add(dept)
             db.flush()
+        else:
+            dept.name = item["name"]
+            dept.description = item["description"]
+            dept.is_active = True
 
         for svc_data in item["services"]:
             existing_svc = db.scalar(

@@ -1,11 +1,11 @@
 import uuid
 from typing import Any
 
-from sqlalchemy import JSON, Enum, ForeignKey, String, Text, Uuid
+from sqlalchemy import JSON, Enum, ForeignKey, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import MessageSenderType
+from app.models.enums import IntakePhase, MessageSenderType
 from app.models.mixins import TimestampMixin
 
 
@@ -21,6 +21,13 @@ class ChatSession(Base, TimestampMixin):
     )
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="ACTIVE", nullable=False)
+    intake_phase: Mapped[IntakePhase] = mapped_column(
+        Enum(IntakePhase, native_enum=False, length=32),
+        default=IntakePhase.GATHERING_INFO,
+        nullable=False,
+    )
+    questions_asked_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    problem_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     latest_concern_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     student = relationship("User", back_populates="chat_sessions")

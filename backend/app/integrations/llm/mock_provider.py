@@ -1,13 +1,23 @@
-from app.integrations.llm.base import BaseLLMProvider, LLMProviderResult
+from app.integrations.llm.base import (
+    BaseLLMProvider,
+    IntakeProviderResult,
+    LLMProviderResult,
+)
 from app.models.enums import ConcernCategory, UrgencyLevel
-from app.schemas.triage import LLMAnalyzeInput, LLMStructuredResponse
+from app.schemas.triage import (
+    IntakeTurnInput,
+    IntakeTurnOutput,
+    LLMAnalyzeInput,
+    LLMStructuredResponse,
+    WorkflowStepPlan,
+)
 
 
 class MockLLMProvider(BaseLLMProvider):
     """
-    Deterministic mock LLM provider for local backend development and testing.
-    Explicitly marks responses with provider_name='mock' and is_mock=True so callers
-    never confuse mock output with a live external LLM response.
+    Deterministic mock LLM provider for local development and automated tests.
+    Simulates both empathetic intake questioning (up to 5 questions) and
+    multi-department workflow triage.
     """
 
     provider_name = "mock"
@@ -30,7 +40,7 @@ class MockLLMProvider(BaseLLMProvider):
             "self-harm",
             "hopeless",
         ),
-        ConcernCategory.ACADEMIC_SUPPORT: (
+        ConcernCategory.ACADEMIC_WELFARE: (
             "exam",
             "grade",
             "assignment",
@@ -44,6 +54,7 @@ class MockLLMProvider(BaseLLMProvider):
             "probation",
             "failing",
             "deadline",
+            "attendance",
         ),
         ConcernCategory.FINANCIAL_AID: (
             "tuition",
@@ -54,156 +65,346 @@ class MockLLMProvider(BaseLLMProvider):
             "money",
             "financial",
             "afford",
-            "rent",
             "grant",
             "stipend",
             "debt",
         ),
-        ConcernCategory.ACCESSIBILITY: (
+        ConcernCategory.GRIEVANCE_REDRESSAL: (
+            "complaint",
+            "grievance",
+            "unfair",
+            "dispute",
+            "appeal",
+            "misconduct",
+            "disciplinary",
+            "re-evaluation",
+        ),
+        ConcernCategory.HEALTH_MEDICAL: (
+            "sick",
+            "fever",
+            "hospital",
+            "doctor",
+            "clinic",
+            "medical",
+            "injury",
+            "ambulance",
+            "illness",
+            "bleeding",
+            "faint",
+        ),
+        ConcernCategory.HOSTEL_ACCOMMODATION: (
+            "hostel",
+            "housing",
+            "roommate",
+            "dorm",
+            "accommodation",
+            "mess",
+            "water",
+            "electricity",
+            "evict",
+            "rent",
+        ),
+        ConcernCategory.CAREER_PLACEMENT: (
+            "placement",
+            "internship",
+            "job",
+            "resume",
+            "cv",
+            "career",
+            "interview",
+            "recruiter",
+        ),
+        ConcernCategory.WOMEN_GENDER_WELFARE: (
+            "women",
+            "gender",
+            "maternity",
+            "sexual harassment",
+            "eve teasing",
+            "stalking",
+            "posh",
+        ),
+        ConcernCategory.SPORTS_CULTURE: (
+            "sports",
+            "gym",
+            "tournament",
+            "club",
+            "cultural",
+            "fest",
+            "event",
+            "team",
+        ),
+        ConcernCategory.INCLUSIVITY_SAFETY: (
             "disability",
             "accessibility",
             "accommodation",
             "wheelchair",
             "adhd",
             "dyslexia",
-            "screen reader",
-            "hearing",
-            "visual",
-            "mobility",
-            "extra time",
-        ),
-        ConcernCategory.STUDENT_WELFARE: (
-            "housing",
-            "hostel",
-            "roommate",
-            "harass",
+            "ragging",
+            "bully",
             "safety",
-            "visa",
-            "food",
-            "welfare",
+            "discrimination",
+            "harass",
             "emergency",
-            "family",
-            "bereavement",
         ),
     }
 
-    _HIGH_URGENCY_KEYWORDS: tuple[str, ...] = (
-        "urgent",
-        "immediately",
+    _EMERGENCY_KEYWORDS: tuple[str, ...] = (
+        "self-harm",
+        "suicide",
+        "kill myself",
         "crisis",
         "unsafe",
-        "self-harm",
-        "hopeless",
-        "suicidal",
-        "evict",
-        "eviction",
+        "danger",
+        "assault",
+        "ambulance",
+        "bleeding",
+        "fainted",
+        "evicted tonight",
         "panic attack",
+        "urgent",
         "emergency",
-        "tomorrow",
-        "today",
+        "immediate",
+        "severe",
+        "harassment",
+        "ragging",
     )
 
     _MEDIUM_URGENCY_KEYWORDS: tuple[str, ...] = (
+        "deadline",
+        "tomorrow",
+        "this week",
+        "failing",
+        "behind",
+        "cannot pay",
         "struggling",
         "worried",
-        "anxious",
-        "stress",
-        "deadline",
-        "overdue",
-        "behind",
         "extension",
-        "falling behind",
-        "afford",
+        "hostel",
     )
 
-    def analyze_concern(self, payload: LLMAnalyzeInput) -> LLMProviderResult:
-        history_text = " ".join(m.content for m in payload.conversation_history[-6:]).lower()
-        latest_text = payload.latest_message.lower()
-        combined_text = f"{history_text} {latest_text}"
+    _DEPARTMENT_STEP_TEMPLATES: dict[str, tuple[str, str]] = {
+        "HEALTH_MEDICAL": (
+            "Medical Assessment & Documentation",
+            "Assess student's medical condition and issue medical certificate or urgent care if needed.",
+        ),
+        "MENTAL_HEALTH": (
+            "Counselling & Wellbeing Support",
+            "Provide confidential emotional wellbeing intake and crisis/stress support.",
+        ),
+        "WOMEN_GENDER_WELFARE": (
+            "Women & Gender Welfare Protection",
+            "Provide confidential support, safety measures, and committee escalation if required.",
+        ),
+        "INCLUSIVITY_SAFETY": (
+            "Safety & Inclusion Review",
+            "Ensure campus safety, accessibility accommodations, or anti-discrimination intervention.",
+        ),
+        "HOSTEL_ACCOMMODATION": (
+            "Hostel & Accommodation Action",
+            "Resolve residential, room allocation, or hostel safety/maintenance issues.",
+        ),
+        "ACADEMIC_WELFARE": (
+            "Academic Relief & Scheduling",
+            "Review exam/assignment extensions, attendance waivers, or academic advising.",
+        ),
+        "FINANCIAL_AID": (
+            "Financial Aid & Fee Assessment",
+            "Evaluate emergency bursary, scholarship, or tuition installment options.",
+        ),
+        "GRIEVANCE_REDRESSAL": (
+            "Formal Grievance Review",
+            "Investigate formal complaint or appeal and coordinate resolution.",
+        ),
+        "CAREER_PLACEMENT": (
+            "Career & Placement Guidance",
+            "Assist with internship, placement eligibility, or career counselling.",
+        ),
+        "SPORTS_CULTURE": (
+            "Sports & Student Engagement Support",
+            "Coordinate sports, club, or cultural participation and leave permissions.",
+        ),
+    }
 
-        # Score categories with higher weight on the latest student message
-        scores: dict[ConcernCategory, int] = {}
+    def _detect_categories(self, text_lower: str) -> list[ConcernCategory]:
+        scored: list[tuple[int, ConcernCategory]] = []
         for category, keywords in self._CATEGORY_KEYWORDS.items():
-            latest_hits = sum(2 for kw in keywords if kw in latest_text)
-            history_hits = sum(1 for kw in keywords if kw in history_text)
-            score = latest_hits + history_hits
-            if score > 0:
-                scores[category] = score
+            hits = sum(1 for kw in keywords if kw in text_lower)
+            if hits > 0:
+                scored.append((hits, category))
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return [cat for _, cat in scored]
 
-        if scores:
-            concern_category = max(scores, key=lambda c: scores[c])
-        else:
-            concern_category = ConcernCategory.OTHER
+    def _build_silent_summary(self, payload: IntakeTurnInput) -> str:
+        student_parts = [
+            m.content.strip()
+            for m in payload.conversation_history
+            if m.sender_type == "STUDENT" and m.content.strip()
+        ]
+        if payload.latest_message.strip():
+            student_parts.append(payload.latest_message.strip())
+        combined = " | ".join(student_parts)
+        return combined[:900] if len(combined) > 900 else combined
 
-        # Assess urgency without performing clinical diagnosis
-        if any(kw in combined_text for kw in self._HIGH_URGENCY_KEYWORDS):
+    def conduct_intake_turn(self, payload: IntakeTurnInput) -> IntakeProviderResult:
+        summary = self._build_silent_summary(payload)
+        text_lower = summary.lower()
+        is_emergency = any(kw in text_lower for kw in self._EMERGENCY_KEYWORDS)
+
+        if payload.force_summarize or is_emergency or payload.questions_asked_count >= payload.max_questions:
+            reply = (
+                "I'm really glad you reached out right away. Your safety and wellbeing come first, "
+                "and I'm getting this prioritized for immediate support."
+                if is_emergency
+                else "Thank you for sharing all of that with me. I understand what you're going through, "
+                "and we can move forward with getting the right university teams to help you."
+            )
+            return IntakeProviderResult(
+                provider_name=self.provider_name,
+                is_mock=True,
+                is_fallback=False,
+                output=IntakeTurnOutput(
+                    student_reply=reply,
+                    asked_followup_question=False,
+                    ready_for_triage=True,
+                    problem_summary=summary,
+                ),
+            )
+
+        # If detailed enough (>= 160 chars or >= 2 student turns with clear topic), finish early
+        student_msgs = [
+            m for m in payload.conversation_history if m.sender_type == "STUDENT"
+        ]
+        if len(payload.latest_message.strip()) >= 180 or (
+            len(student_msgs) >= 1 and len(summary) >= 120
+        ):
+            return IntakeProviderResult(
+                provider_name=self.provider_name,
+                is_mock=True,
+                is_fallback=False,
+                output=IntakeTurnOutput(
+                    student_reply=(
+                        "Thank you for explaining that clearly—it sounds like a lot to handle at once. "
+                        "I have enough context to connect you with the right support teams now."
+                    ),
+                    asked_followup_question=False,
+                    ready_for_triage=True,
+                    problem_summary=summary,
+                ),
+            )
+
+        questions = [
+            "I hear you, and I'm sorry you're dealing with this. Could you share a bit more about what happened and how long this has been affecting you?",
+            "Thank you for telling me more. Is there an upcoming deadline, exam, or urgent date we should keep in mind?",
+            "I understand. Has this also been affecting your academics, hostel/living situation, or finances?",
+            "That makes complete sense. Have you already spoken with any faculty member, warden, or advisor about this?",
+            "One last check so we can support you properly—is there anything else you'd like the team to know?",
+        ]
+        idx = min(payload.questions_asked_count, len(questions) - 1)
+        return IntakeProviderResult(
+            provider_name=self.provider_name,
+            is_mock=True,
+            is_fallback=False,
+            output=IntakeTurnOutput(
+                student_reply=questions[idx],
+                asked_followup_question=True,
+                ready_for_triage=False,
+                problem_summary=summary,
+            ),
+        )
+
+    def analyze_concern(self, payload: LLMAnalyzeInput) -> LLMProviderResult:
+        history_text = " ".join(
+            m.content for m in payload.conversation_history if m.sender_type == "STUDENT"
+        )
+        full_text = f"{history_text} {payload.problem_summary or ''} {payload.latest_message}".strip()
+        text_lower = full_text.lower()
+
+        detected = self._detect_categories(text_lower)
+        primary_category = detected[0] if detected else ConcernCategory.OTHER
+
+        is_emergency = any(kw in text_lower for kw in self._EMERGENCY_KEYWORDS)
+        if is_emergency:
             urgency = UrgencyLevel.HIGH
-        elif any(kw in combined_text for kw in self._MEDIUM_URGENCY_KEYWORDS):
+            emergency_reason = "Detected high-distress, safety, medical, or urgent crisis indicators."
+        elif any(kw in text_lower for kw in self._MEDIUM_URGENCY_KEYWORDS):
             urgency = UrgencyLevel.MEDIUM
+            emergency_reason = None
         else:
             urgency = UrgencyLevel.LOW
+            emergency_reason = None
 
-        dept_code = (
-            concern_category.value
-            if concern_category != ConcernCategory.OTHER
-            else "STUDENT_WELFARE"
-        )
-        if (
-            payload.available_department_codes
-            and dept_code not in payload.available_department_codes
-        ):
-            dept_code = payload.available_department_codes[0]
+        available = set(payload.available_department_codes or [])
+        involved_codes: list[str] = []
+        for cat in detected:
+            code = cat.value
+            if (not available or code in available) and code not in involved_codes:
+                involved_codes.append(code)
 
-        requires_human_review = urgency == UrgencyLevel.HIGH
+        if not involved_codes:
+            fallback_code = "INCLUSIVITY_SAFETY" if (not available or "INCLUSIVITY_SAFETY" in available) else next(iter(available), "INCLUSIVITY_SAFETY")
+            involved_codes = [fallback_code]
 
-        secondary_mentions = [
-            cat.value for cat, cnt in scores.items() if cat != concern_category and cnt > 0
+        # Build sequential workflow steps in logical priority order
+        priority_order = [
+            "HEALTH_MEDICAL",
+            "MENTAL_HEALTH",
+            "WOMEN_GENDER_WELFARE",
+            "INCLUSIVITY_SAFETY",
+            "HOSTEL_ACCOMMODATION",
+            "ACADEMIC_WELFARE",
+            "FINANCIAL_AID",
+            "GRIEVANCE_REDRESSAL",
+            "CAREER_PLACEMENT",
+            "SPORTS_CULTURE",
         ]
-        summary_snippet = payload.latest_message.strip()
-        if len(summary_snippet) > 220:
-            summary_snippet = summary_snippet[:217] + "..."
+        ordered_codes = [c for c in priority_order if c in involved_codes]
+        for c in involved_codes:
+            if c not in ordered_codes:
+                ordered_codes.append(c)
 
-        reply_parts = [
-            "[Mock Development Provider] Thank you for sharing what you are going through.",
-            (
-                f"Based on your message, this appears related to {concern_category.value.replace('_', ' ').title()} "
-                f"(urgency: {urgency.value})."
-            ),
-        ]
-        if secondary_mentions:
-            reply_parts.append(
-                f"We also noted related aspects ({', '.join(secondary_mentions)}) that can be coordinated "
-                "under one shared support case so you do not have to repeat your story."
+        workflow_steps: list[WorkflowStepPlan] = []
+        for idx, code in enumerate(ordered_codes, start=1):
+            title, instructions = self._DEPARTMENT_STEP_TEMPLATES.get(
+                code,
+                ("Department Review", "Review the student's request and provide appropriate support."),
             )
-        if urgency == UrgencyLevel.HIGH:
-            reply_parts.append(
-                "Because this sounds time-sensitive, we recommend submitting a support request right away "
-                "so a coordinator or advisor can prioritize human review."
-            )
-        else:
-            reply_parts.append(
-                "You can review the recommended support options below, update your details if needed, "
-                "or confirm submission to create your centralized Support Case."
+            workflow_steps.append(
+                WorkflowStepPlan(
+                    step_order=idx,
+                    department_code=code,
+                    title=title,
+                    instructions=instructions,
+                )
             )
 
-        reason = (
-            f"Mock triage matched primary concern category {concern_category.value} "
-            f"with urgency {urgency.value}."
-        )
-        if secondary_mentions:
-            reason += f" Secondary overlap detected: {', '.join(secondary_mentions)}."
-
-        next_steps = self._default_next_steps(concern_category, urgency)
+        primary_dept_code = ordered_codes[0]
+        summary_source = (payload.problem_summary or payload.latest_message).strip()
+        summary = summary_source[:400] + ("..." if len(summary_source) > 400 else "")
 
         structured = LLMStructuredResponse(
-            student_reply=" ".join(reply_parts),
-            concern_category=concern_category,
+            student_reply=(
+                "We've prepared a prioritized support plan for you across the relevant university teams."
+                if is_emergency
+                else "We've matched your concern with the right university support departments."
+            ),
+            concern_category=primary_category,
             urgency=urgency,
-            suggested_department_code=dept_code,
-            recommendation_reason=reason,
-            case_summary=f"Student concern ({concern_category.value}): {summary_snippet}",
-            requires_human_review=requires_human_review,
-            recommended_next_steps=next_steps,
+            is_emergency=is_emergency,
+            emergency_reason=emergency_reason,
+            suggested_department_code=primary_dept_code,
+            involved_department_codes=ordered_codes,
+            workflow_steps=workflow_steps,
+            recommendation_reason=(
+                f"Matched based on student concern ({primary_category.value}) involving "
+                f"{', '.join(ordered_codes)}."
+            ),
+            case_summary=f"[{primary_category.value} | {urgency.value}] {summary}",
+            requires_human_review=(urgency == UrgencyLevel.HIGH or is_emergency),
+            recommended_next_steps=[
+                f"Step {s.step_order} ({s.department_code}): {s.title}"
+                for s in workflow_steps
+            ],
         )
 
         return LLMProviderResult(
@@ -211,43 +412,5 @@ class MockLLMProvider(BaseLLMProvider):
             is_mock=True,
             is_fallback=False,
             structured=structured,
-            raw_payload={
-                "provider": "mock",
-                "is_mock": True,
-                "matched_scores": {k.value: v for k, v in scores.items()},
-                "system_instructions_used": True,
-            },
+            raw_payload={"detector": "mock_workflow_agent"},
         )
-
-    @staticmethod
-    def _default_next_steps(category: ConcernCategory, urgency: UrgencyLevel) -> list[str]:
-        steps_map: dict[ConcernCategory, list[str]] = {
-            ConcernCategory.MENTAL_HEALTH: [
-                "Review Mental Health & Counselling intake options",
-                "Confirm submission to connect with a wellbeing advisor without repeating your story",
-            ],
-            ConcernCategory.ACADEMIC_SUPPORT: [
-                "Confirm submission to request academic advising or extension guidance",
-                "Prepare relevant course codes or upcoming assessment dates if applicable",
-            ],
-            ConcernCategory.FINANCIAL_AID: [
-                "Review Financial Aid emergency fund and bursary eligibility",
-                "Confirm submission to speak confidentially with a financial aid officer",
-            ],
-            ConcernCategory.STUDENT_WELFARE: [
-                "Confirm submission to connect with Student Welfare support staff",
-                "Indicate any immediate housing, safety, or practical needs",
-            ],
-            ConcernCategory.ACCESSIBILITY: [
-                "Confirm submission to initiate an accessibility & inclusion review",
-                "Share preferred learning or exam accommodation needs in your case",
-            ],
-            ConcernCategory.OTHER: [
-                "Confirm submission for coordinator triage and routing",
-                "Add any extra context that may help identify the right support team",
-            ],
-        }
-        steps = list(steps_map[category])
-        if urgency == UrgencyLevel.HIGH:
-            steps.insert(0, "Request immediate coordinator/human review due to high urgency")
-        return steps

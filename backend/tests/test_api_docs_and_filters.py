@@ -23,16 +23,21 @@ def test_department_dashboard_filters_and_catalog(client: TestClient) -> None:
     fa_headers = login_and_get_headers(client, "STAFF-FA-01")
     mh_headers = login_and_get_headers(client, "STAFF-MH-01")
 
-    # Department catalog returns all 5 seeded departments
+    # Department catalog returns all 10 seeded departments
     depts = client.get("/api/v1/departments", headers=s1_headers)
     assert depts.status_code == 200
     codes = {d["code"] for d in depts.json()}
     assert codes == {
+        "ACADEMIC_WELFARE",
         "MENTAL_HEALTH",
-        "ACADEMIC_SUPPORT",
         "FINANCIAL_AID",
-        "STUDENT_WELFARE",
-        "ACCESSIBILITY",
+        "GRIEVANCE_REDRESSAL",
+        "HEALTH_MEDICAL",
+        "HOSTEL_ACCOMMODATION",
+        "CAREER_PLACEMENT",
+        "WOMEN_GENDER_WELFARE",
+        "SPORTS_CULTURE",
+        "INCLUSIVITY_SAFETY",
     }
 
     # Create a Financial Aid case

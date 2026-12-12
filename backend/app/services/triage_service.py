@@ -19,6 +19,7 @@ from app.schemas.triage import (
     RecommendationItem,
     TriageAnalyzeRequest,
     TriageAssessmentRead,
+    WorkflowStepPlan,
 )
 from app.services.recommendation_service import build_recommendations
 
@@ -87,7 +88,7 @@ def _resolve_target_department(
     fallback_code = (
         concern_category.value
         if concern_category != ConcernCategory.OTHER
-        else "STUDENT_WELFARE"
+        else "INCLUSIVITY_SAFETY"
     )
     dept = db.scalar(
         select(Department)
@@ -124,11 +125,16 @@ def _detect_secondary_departments(
 
     text_lower = concern_text.lower()
     overlap_hints: dict[str, tuple[str, ...]] = {
-        "ACADEMIC_SUPPORT": ("exam", "assignment", "grade", "course", "extension", "deadline"),
-        "MENTAL_HEALTH": ("anxious", "anxiety", "stress", "depress", "counselling", "panic"),
-        "FINANCIAL_AID": ("tuition", "fee", "rent", "financial", "scholarship", "afford"),
-        "ACCESSIBILITY": ("disability", "accommodation", "accessibility", "adhd", "dyslexia"),
-        "STUDENT_WELFARE": ("housing", "hostel", "roommate", "visa", "safety", "harass"),
+        "ACADEMIC_WELFARE": ("exam", "assignment", "grade", "course", "extension", "deadline", "attendance"),
+        "MENTAL_HEALTH": ("anxious", "anxiety", "stress", "depress", "counselling", "panic", "overwhelm"),
+        "FINANCIAL_AID": ("tuition", "fee", "financial", "scholarship", "afford", "grant", "bursary"),
+        "HEALTH_MEDICAL": ("sick", "fever", "hospital", "doctor", "medical", "injury", "clinic"),
+        "HOSTEL_ACCOMMODATION": ("hostel", "housing", "roommate", "dorm", "accommodation", "rent"),
+        "GRIEVANCE_REDRESSAL": ("grievance", "complaint", "unfair", "appeal", "dispute"),
+        "CAREER_PLACEMENT": ("placement", "internship", "job", "resume", "career"),
+        "WOMEN_GENDER_WELFARE": ("women", "gender", "posh", "stalking"),
+        "SPORTS_CULTURE": ("sports", "tournament", "club", "cultural", "fest"),
+        "INCLUSIVITY_SAFETY": ("disability", "accessibility", "ragging", "safety", "harass", "discrimination"),
     }
     for code, keywords in overlap_hints.items():
         if code != primary_code and any(kw in text_lower for kw in keywords):
@@ -146,6 +152,7 @@ def analyze_session_concern(
 ) -> TriageAssessmentRead:
     session = db.scalar(
         select(ChatSession)
+        .execution_options(populate_existing=True)
         .options(joinedload(ChatSession.messages))
         .where(ChatSession.id == payload.session_id)
     )
@@ -186,6 +193,7 @@ def analyze_session_concern(
         latest_message=concern_text,
         conversation_history=history,
         available_department_codes=active_dept_codes,
+        problem_summary=session.problem_summary,
     )
 
     try:
@@ -210,9 +218,17 @@ def analyze_session_concern(
     if matched_rule and matched_rule.escalate_to_urgency:
         final_urgency = _max_urgency(final_urgency, matched_rule.escalate_to_urgency)
 
-    # High-urgency concerns must always be flagged for human review
+    is_emergency = bool(structured.is_emergency)
+    emergency_reason = structured.emergency_reason
+    if is_emergency:
+        final_urgency = UrgencyLevel.HIGH
+        if not emergency_reason:
+            emergency_reason = "Flagged as emergency by triage agent."
+
+    # High-urgency or emergency concerns must always be flagged for human review
     requires_human_review = (
         structured.requires_human_review
+        or is_emergency
         or final_urgency == UrgencyLevel.HIGH
         or (matched_rule.force_human_review if matched_rule else False)
     )
@@ -230,11 +246,72 @@ def analyze_session_concern(
         .where(Department.id == primary_department.id)
     ) or primary_department
 
-    secondary_codes = _detect_secondary_departments(
+    active_dept_set = set(active_dept_codes)
+    # Normalize workflow steps to valid active departments
+    normalized_steps: list[WorkflowStepPlan] = []
+    for step in sorted(structured.workflow_steps, key=lambda s: s.step_order):
+        dept_code = step.department_code.strip().upper()
+        if dept_code in active_dept_set:
+            normalized_steps.append(
+                WorkflowStepPlan(
+                    step_order=len(normalized_steps) + 1,
+                    department_code=dept_code,
+                    title=step.title,
+                    instructions=step.instructions,
+                )
+            )
+
+    involved_codes: list[str] = []
+    for code in [
+        *(s.department_code for s in normalized_steps),
+        *structured.involved_department_codes,
+        primary_department.code,
+    ]:
+        c = code.strip().upper()
+        if c in active_dept_set and c not in involved_codes:
+            involved_codes.append(c)
+
+    if not normalized_steps:
+        for idx, code in enumerate(involved_codes, start=1):
+            normalized_steps.append(
+                WorkflowStepPlan(
+                    step_order=idx,
+                    department_code=code,
+                    title=f"Review & Action ({code.replace('_', ' ').title()})",
+                    instructions=structured.case_summary,
+                )
+            )
+
+    # If no explicit matched_rule overrode the department, align primary_department with Step 1
+    if not matched_rule:
+        step1_dept = db.scalar(
+            select(Department)
+            .options(joinedload(Department.services))
+            .where(Department.code == normalized_steps[0].department_code, Department.is_active.is_(True))
+        )
+        if step1_dept:
+            primary_department = step1_dept
+    elif normalized_steps[0].department_code != primary_department.code:
+        normalized_steps.insert(
+            0,
+            WorkflowStepPlan(
+                step_order=1,
+                department_code=primary_department.code,
+                title=f"Review & Action ({primary_department.name})",
+                instructions=structured.case_summary,
+            ),
+        )
+        for idx, s in enumerate(normalized_steps, start=1):
+            s.step_order = idx
+
+    secondary_codes = [c for c in involved_codes if c != primary_department.code]
+    for sec in _detect_secondary_departments(
         concern_text=concern_text,
         primary_code=primary_department.code,
         rule=matched_rule,
-    )
+    ):
+        if sec in active_dept_set and sec not in secondary_codes and sec != primary_department.code:
+            secondary_codes.append(sec)
 
     recommendations = build_recommendations(
         db,
@@ -253,8 +330,12 @@ def analyze_session_concern(
         student_reply=structured.student_reply,
         concern_category=structured.concern_category,
         urgency=final_urgency,
+        is_emergency=is_emergency,
+        emergency_reason=emergency_reason,
         suggested_department_id=primary_department.id,
         suggested_department_code=primary_department.code,
+        involved_department_codes=involved_codes,
+        workflow_plan_snapshot=[s.model_dump(mode="json") for s in normalized_steps],
         recommendation_reason=structured.recommendation_reason,
         case_summary=structured.case_summary,
         requires_human_review=requires_human_review,
@@ -290,8 +371,15 @@ def _to_assessment_read(
         student_reply=assessment.student_reply,
         concern_category=assessment.concern_category,
         urgency=assessment.urgency,
+        is_emergency=assessment.is_emergency,
+        emergency_reason=assessment.emergency_reason,
         suggested_department_id=assessment.suggested_department_id,
         suggested_department_code=assessment.suggested_department_code,
+        involved_department_codes=list(assessment.involved_department_codes or []),
+        workflow_steps=[
+            WorkflowStepPlan.model_validate(item)
+            for item in (assessment.workflow_plan_snapshot or [])
+        ],
         recommendation_reason=assessment.recommendation_reason,
         case_summary=assessment.case_summary,
         requires_human_review=assessment.requires_human_review,

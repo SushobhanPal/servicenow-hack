@@ -12,19 +12,54 @@ class LLMContextMessage(BaseModel):
     content: str
 
 
+class IntakeTurnInput(BaseModel):
+    latest_message: str
+    conversation_history: list[LLMContextMessage] = Field(default_factory=list)
+    questions_asked_count: int = 0
+    max_questions: int = 5
+    force_summarize: bool = False
+    available_department_codes: list[str] = Field(default_factory=list)
+
+
+class IntakeTurnOutput(BaseModel):
+    """Contract returned by the empathetic intake chatbot."""
+
+    student_reply: str = Field(..., min_length=1)
+    asked_followup_question: bool = False
+    ready_for_triage: bool = False
+    problem_summary: str | None = None
+
+
+class WorkflowStepPlan(BaseModel):
+    step_order: int = Field(..., ge=1)
+    department_code: str = Field(..., min_length=2, max_length=64)
+    title: str = Field(..., min_length=2, max_length=255)
+    instructions: str = Field(..., min_length=2)
+
+    @field_validator("department_code")
+    @classmethod
+    def normalize_step_dept_code(cls, value: str) -> str:
+        return value.strip().upper()
+
+
 class LLMAnalyzeInput(BaseModel):
     latest_message: str
     conversation_history: list[LLMContextMessage] = Field(default_factory=list)
     available_department_codes: list[str] = Field(default_factory=list)
+    problem_summary: str | None = None
 
 
 class LLMStructuredResponse(BaseModel):
-    """Contract returned by any external LLM provider implementation."""
+    """Contract returned by the Triage & Workflow Agent LLM."""
 
     student_reply: str = Field(..., min_length=1)
     concern_category: ConcernCategory = ConcernCategory.OTHER
     urgency: UrgencyLevel = UrgencyLevel.LOW
+    is_emergency: bool = False
+    emergency_reason: str | None = None
     suggested_department_code: str = Field(..., min_length=2, max_length=64)
+    involved_department_codes: list[str] = Field(default_factory=list)
+    workflow_steps: list[WorkflowStepPlan] = Field(default_factory=list)
     recommendation_reason: str = Field(..., min_length=1)
     case_summary: str = Field(..., min_length=1)
     requires_human_review: bool = False
@@ -34,6 +69,16 @@ class LLMStructuredResponse(BaseModel):
     @classmethod
     def normalize_dept_code(cls, value: str) -> str:
         return value.strip().upper()
+
+    @field_validator("involved_department_codes")
+    @classmethod
+    def normalize_involved_codes(cls, value: list[str]) -> list[str]:
+        seen: list[str] = []
+        for item in value:
+            code = item.strip().upper()
+            if code and code not in seen:
+                seen.append(code)
+        return seen
 
 
 class RecommendationItem(BaseModel):
@@ -68,8 +113,12 @@ class TriageAssessmentRead(ORMBase):
     student_reply: str
     concern_category: ConcernCategory
     urgency: UrgencyLevel
+    is_emergency: bool = False
+    emergency_reason: str | None = None
     suggested_department_id: uuid.UUID | None = None
     suggested_department_code: str
+    involved_department_codes: list[str] = Field(default_factory=list)
+    workflow_steps: list[WorkflowStepPlan] = Field(default_factory=list)
     recommendation_reason: str
     case_summary: str
     requires_human_review: bool

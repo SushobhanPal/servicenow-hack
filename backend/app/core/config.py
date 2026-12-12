@@ -23,6 +23,15 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     API_V1_PREFIX: str = "/api/v1"
 
+    @field_validator("DEBUG", mode="before")
+    @classmethod
+    def parse_debug_bool(cls, value: object) -> bool:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            return value.strip().lower() in {"1", "true", "yes", "on", "debug"}
+        return bool(value)
+
     # Database
     DATABASE_URL: str = (
         "postgresql+psycopg://postgres:postgres@localhost:5432/student_triage"
@@ -43,12 +52,25 @@ class Settings(BaseSettings):
     # CORS
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
 
-    # External LLM integration
+    # External LLM integration (Groq for empathetic intake chat, OpenAI for triage/workflow agent)
     LLM_PROVIDER: str = "mock"
     LLM_API_BASE_URL: str = ""
     LLM_API_KEY: str = ""
     LLM_MODEL: str = ""
-    LLM_TIMEOUT_SECONDS: float = 20.0
+    LLM_TIMEOUT_SECONDS: float = 25.0
+
+    CHAT_LLM_PROVIDER: str = "groq"
+    AGENT_LLM_PROVIDER: str = "openai"
+
+    GROQ_API_KEY: str = ""
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+    GROQ_MODEL: str = "llama-3.3-70b-versatile"
+
+    OPENAI_API_KEY: str = ""
+    OPENAI_BASE_URL: str = "https://api.openai.com/v1"
+    OPENAI_MODEL: str = "gpt-4o-mini"
+
+    MAX_INTAKE_QUESTIONS: int = 5
 
     # Triage & Cases
     CASE_REFERENCE_PREFIX: str = "CASE-PS1"

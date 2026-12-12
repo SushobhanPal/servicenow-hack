@@ -11,6 +11,7 @@ from app.models.enums import (
     ConcernCategory,
     NotificationType,
     UrgencyLevel,
+    WorkflowStepStatus,
 )
 from app.schemas.chat import ChatMessageRead
 from app.schemas.common import ORMBase
@@ -81,16 +82,42 @@ class CaseActivityRead(ORMBase):
     created_at: datetime
 
 
+class CaseWorkflowStepRead(ORMBase):
+    id: uuid.UUID
+    case_id: uuid.UUID
+    step_order: int
+    department_id: uuid.UUID
+    department_code: str
+    department_name: str
+    title: str
+    instructions: str
+    status: WorkflowStepStatus
+    handoff_notes: str | None = None
+    activated_at: datetime | None = None
+    completed_at: datetime | None = None
+    completed_by_user_id: uuid.UUID | None = None
+    completed_by_name: str | None = None
+
+
+class WorkflowCompleteStepRequest(BaseModel):
+    handoff_notes: str | None = Field(default=None, max_length=3000)
+
+
 class SupportCaseStudentRead(ORMBase):
     id: uuid.UUID
     case_reference: str
     chat_session_id: uuid.UUID | None = None
     concern_category: ConcernCategory
     urgency: UrgencyLevel
+    is_emergency: bool = False
+    emergency_reason: str | None = None
     primary_department_id: uuid.UUID
     primary_department_name: str
     primary_department_code: str
     status: CaseStatus
+    current_step_order: int | None = None
+    current_step_department_name: str | None = None
+    total_workflow_steps: int = 0
     case_summary: str
     created_at: datetime
     updated_at: datetime
@@ -99,6 +126,7 @@ class SupportCaseStudentRead(ORMBase):
 class SupportCaseStudentDetail(SupportCaseStudentRead):
     original_concern: str
     participating_departments: list[CaseDepartmentLinkRead] = Field(default_factory=list)
+    workflow_steps: list[CaseWorkflowStepRead] = Field(default_factory=list)
     updates: list[CaseActivityRead] = Field(default_factory=list)
 
 
@@ -113,6 +141,8 @@ class SupportCaseStaffRead(ORMBase):
     case_summary: str
     concern_category: ConcernCategory
     urgency: UrgencyLevel
+    is_emergency: bool = False
+    emergency_reason: str | None = None
     primary_department_id: uuid.UUID
     primary_department_code: str
     primary_department_name: str
@@ -120,6 +150,11 @@ class SupportCaseStaffRead(ORMBase):
     assigned_staff_id: uuid.UUID | None = None
     assigned_professional_name: str | None = None
     status: CaseStatus
+    current_step_order: int | None = None
+    current_step_department_code: str | None = None
+    current_step_department_name: str | None = None
+    total_workflow_steps: int = 0
+    my_department_step_status: str | None = None
     requires_human_review: bool
     is_overdue: bool = False
     due_at: datetime | None = None
@@ -145,6 +180,7 @@ class SupportCaseStaffDetail(SupportCaseStaffRead):
     participants: list[CaseParticipantRead] = Field(default_factory=list)
     assignments: list[CaseAssignmentRead] = Field(default_factory=list)
     activities: list[CaseActivityRead] = Field(default_factory=list)
+    workflow_steps: list[CaseWorkflowStepRead] = Field(default_factory=list)
 
 
 class CaseAssignRequest(BaseModel):

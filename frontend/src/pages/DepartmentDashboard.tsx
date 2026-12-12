@@ -3,7 +3,12 @@ import { ArrowRight, Building2, RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { Loading } from "../components/Loading";
-import { StatusBadge, UrgencyBadge } from "../components/StatusBadge";
+import {
+  EmergencyBadge,
+  StatusBadge,
+  UrgencyBadge,
+  WorkflowTurnBadge,
+} from "../components/StatusBadge";
 import { useAuth } from "../context/AuthContext";
 import { extractApiErrorMessage } from "../services/api";
 import { caseService } from "../services/caseService";
@@ -32,6 +37,7 @@ export function DepartmentDashboard() {
   const [statusFilter, setStatusFilter] = useState<CaseStatus | "">("");
   const [urgencyFilter, setUrgencyFilter] = useState<UrgencyLevel | "">("");
   const [overdueOnly, setOverdueOnly] = useState(false);
+  const [emergencyOnly, setEmergencyOnly] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -57,11 +63,13 @@ export function DepartmentDashboard() {
             status: statusFilter,
             urgency: urgencyFilter,
             overdue_only: overdueOnly,
+            emergency_only: emergencyOnly,
           })
         : await caseService.listDepartmentCases({
             status: statusFilter,
             urgency: urgencyFilter,
             overdue_only: overdueOnly,
+            emergency_only: emergencyOnly,
           });
       setCases(data);
     } catch (err) {
@@ -69,7 +77,7 @@ export function DepartmentDashboard() {
     } finally {
       setLoading(false);
     }
-  }, [selectedDeptCode, statusFilter, urgencyFilter, overdueOnly]);
+  }, [selectedDeptCode, statusFilter, urgencyFilter, overdueOnly, emergencyOnly]);
 
   useEffect(() => {
     void loadCases();
@@ -199,6 +207,15 @@ export function DepartmentDashboard() {
             />
             Overdue only
           </label>
+
+          <label style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", paddingBottom: "0.5rem" }}>
+            <input
+              type="checkbox"
+              checked={emergencyOnly}
+              onChange={(e) => setEmergencyOnly(e.target.checked)}
+            />
+            Emergency only
+          </label>
         </div>
 
         <ErrorMessage message={error} />
@@ -218,6 +235,7 @@ export function DepartmentDashboard() {
                   <th>Summary</th>
                   <th>Category</th>
                   <th>Urgency</th>
+                  <th>Workflow</th>
                   <th>Status</th>
                   <th>Assigned To</th>
                   <th>Created</th>
@@ -229,11 +247,10 @@ export function DepartmentDashboard() {
                   <tr key={c.id}>
                     <td className="mono">
                       <strong>{c.case_reference}</strong>
-                      {c.is_overdue && (
-                        <div>
-                          <span className="badge badge-red">OVERDUE</span>
-                        </div>
-                      )}
+                      <div style={{ display: "flex", gap: "0.25rem", flexWrap: "wrap", marginTop: "0.2rem" }}>
+                        <EmergencyBadge isEmergency={c.is_emergency} />
+                        {c.is_overdue && <span className="badge badge-red">OVERDUE</span>}
+                      </div>
                     </td>
                     <td>
                       <div>{c.student_name}</div>
@@ -247,6 +264,14 @@ export function DepartmentDashboard() {
                     </td>
                     <td>
                       <UrgencyBadge urgency={c.urgency} />
+                    </td>
+                    <td>
+                      <WorkflowTurnBadge
+                        myStatus={c.my_department_step_status}
+                        currentStepOrder={c.current_step_order}
+                        currentStepDeptName={c.current_step_department_name}
+                        totalSteps={c.total_workflow_steps}
+                      />
                     </td>
                     <td>
                       <StatusBadge status={c.status} />

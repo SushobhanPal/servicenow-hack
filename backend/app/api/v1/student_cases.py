@@ -3,8 +3,9 @@ import uuid
 from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_roles
+from app.api.deps import get_agent_llm, require_roles
 from app.core.database import get_db
+from app.integrations.llm import BaseLLMProvider
 from app.models.enums import UserRole
 from app.models.user import User
 from app.schemas.support_case import (
@@ -28,6 +29,7 @@ def submit_support_case(
     request: Request,
     student: User = Depends(require_roles(UserRole.STUDENT)),
     db: Session = Depends(get_db),
+    agent_llm: BaseLLMProvider = Depends(get_agent_llm),
 ) -> SupportCaseStudentDetail:
     """
     Create ONE centralized Support Case from a chat session after explicit student confirmation.
@@ -39,6 +41,7 @@ def submit_support_case(
         session_id=session_id,
         payload=payload,
         ip_address=ip_address,
+        llm_provider=agent_llm,
     )
 
 

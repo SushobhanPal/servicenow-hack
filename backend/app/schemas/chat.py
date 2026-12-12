@@ -4,7 +4,7 @@ import uuid
 
 from pydantic import BaseModel, Field
 
-from app.models.enums import MessageSenderType
+from app.models.enums import IntakePhase, MessageSenderType
 from app.schemas.common import ORMBase
 from app.schemas.triage import TriageAssessmentRead
 
@@ -31,6 +31,8 @@ class ChatSessionRead(ORMBase):
     student_id: uuid.UUID
     title: str | None = None
     status: str
+    intake_phase: IntakePhase = IntakePhase.GATHERING_INFO
+    questions_asked_count: int = 0
     latest_concern_summary: str | None = None
     created_at: datetime
     updated_at: datetime
@@ -47,3 +49,7 @@ class ChatMessageExchangeResponse(BaseModel):
     assistant_message: ChatMessageRead | None = None
     llm_provider: str | None = None
     is_fallback: bool = False
+    intake_phase: IntakePhase = IntakePhase.GATHERING_INFO
+    questions_asked_count: int = 0
+    ready_for_triage: bool = False
+    latest_triage: TriageAssessmentRead | None = None

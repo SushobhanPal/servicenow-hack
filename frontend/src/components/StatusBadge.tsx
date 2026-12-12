@@ -23,3 +23,54 @@ export function UrgencyBadge({ urgency }: { urgency: UrgencyLevel }) {
   };
   return <span className={`badge ${clsMap[urgency] || "badge-gray"}`}>{urgency}</span>;
 }
+
+export function EmergencyBadge({ isEmergency }: { isEmergency?: boolean }) {
+  if (!isEmergency) return null;
+  return (
+    <span
+      className="badge badge-red"
+      style={{ fontWeight: 700, letterSpacing: "0.03em" }}
+    >
+      EMERGENCY
+    </span>
+  );
+}
+
+export function WorkflowTurnBadge({
+  myStatus,
+  currentStepOrder,
+  currentStepDeptName,
+  totalSteps,
+}: {
+  myStatus?: "YOUR_TURN" | "PENDING_PREVIOUS" | "COMPLETED" | null;
+  currentStepOrder?: number | null;
+  currentStepDeptName?: string | null;
+  totalSteps?: number;
+}) {
+  if (!totalSteps) return <span className="muted-text">—</span>;
+  if (myStatus === "YOUR_TURN") {
+    return (
+      <span className="badge badge-blue">
+        Your Turn (Step {currentStepOrder ?? 1}/{totalSteps})
+      </span>
+    );
+  }
+  if (myStatus === "PENDING_PREVIOUS") {
+    return (
+      <span className="badge badge-amber">
+        Pending at {currentStepDeptName || `Step ${currentStepOrder ?? 1}`}
+      </span>
+    );
+  }
+  if (myStatus === "COMPLETED") {
+    return <span className="badge badge-green">Your Step Done</span>;
+  }
+  if (currentStepOrder && currentStepDeptName) {
+    return (
+      <span className="badge badge-gray">
+        Step {currentStepOrder}/{totalSteps}: {currentStepDeptName}
+      </span>
+    );
+  }
+  return <span className="badge badge-green">Workflow Complete</span>;
+}

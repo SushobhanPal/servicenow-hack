@@ -3,7 +3,7 @@ import { ArrowRight, FolderKanban } from "lucide-react";
 import { Link } from "react-router-dom";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { Loading } from "../components/Loading";
-import { StatusBadge, UrgencyBadge } from "../components/StatusBadge";
+import { EmergencyBadge, StatusBadge, UrgencyBadge } from "../components/StatusBadge";
 import { extractApiErrorMessage } from "../services/api";
 import { caseService } from "../services/caseService";
 import type { SupportCaseStudent } from "../types/supportCase";
@@ -66,7 +66,7 @@ export function MyCases() {
                   <tr>
                     <th>Case Reference</th>
                     <th>Primary Department</th>
-                    <th>Category</th>
+                    <th>Workflow Progress</th>
                     <th>Urgency</th>
                     <th>Status</th>
                     <th>Summary</th>
@@ -79,10 +79,24 @@ export function MyCases() {
                     <tr key={c.id}>
                       <td className="mono">
                         <strong>{c.case_reference}</strong>
+                        <div>
+                          <EmergencyBadge isEmergency={c.is_emergency} />
+                        </div>
                       </td>
                       <td>{c.primary_department_name}</td>
                       <td>
-                        <span className="badge badge-gray">{c.concern_category}</span>
+                        {c.total_workflow_steps ? (
+                          c.current_step_order ? (
+                            <span className="badge badge-blue">
+                              Step {c.current_step_order}/{c.total_workflow_steps}:{" "}
+                              {c.current_step_department_name || "In Progress"}
+                            </span>
+                          ) : (
+                            <span className="badge badge-green">All Steps Completed</span>
+                          )
+                        ) : (
+                          <span className="badge badge-gray">{c.concern_category}</span>
+                        )}
                       </td>
                       <td>
                         <UrgencyBadge urgency={c.urgency} />

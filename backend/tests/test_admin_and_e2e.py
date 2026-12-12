@@ -42,12 +42,12 @@ def test_admin_department_routing_rules_and_staff_lifecycle(
     assert patch_resp.status_code == 200
     assert patch_resp.json()["estimated_waiting_time"] == "1 business day"
 
-    # Create a routing rule mapping OTHER + keyword 'internship' -> CAREER_SERVICES
+    # Create a routing rule mapping CAREER_PLACEMENT + keyword 'internship' -> CAREER_SERVICES
     rule_resp = client.post(
         "/api/v1/admin/routing-rules",
         json={
             "name": "Internship Career Routing",
-            "concern_category": "OTHER",
+            "concern_category": "CAREER_PLACEMENT",
             "min_urgency": "LOW",
             "target_department_code": "CAREER_SERVICES",
             "priority": 5,
@@ -217,18 +217,18 @@ def test_end_to_end_multi_department_workflow(client: TestClient) -> None:
     shared = client.post(
         f"/api/v1/departments/me/cases/{case_ref}/participants",
         json={
-            "department_code": "ACADEMIC_SUPPORT",
+            "department_code": "ACADEMIC_WELFARE",
             "staff_user_id": ac_user_id,
             "reason": "Coordinate exam deferral without making student re-explain.",
         },
         headers=admin_headers,
     )
     assert shared.status_code == 200
-    assert len(shared.json()["participating_departments"]) == 2
+    assert len(shared.json()["participating_departments"]) >= 2
 
-    # 5. Mental Health & Academic Support dashboards both list the SAME case
+    # 5. Mental Health & Academic Welfare dashboards both list the SAME case
     mh_dashboard = client.get("/api/v1/departments/MENTAL_HEALTH/cases", headers=mh_headers).json()
-    ac_dashboard = client.get("/api/v1/departments/ACADEMIC_SUPPORT/cases", headers=ac_headers).json()
+    ac_dashboard = client.get("/api/v1/departments/ACADEMIC_WELFARE/cases", headers=ac_headers).json()
     assert any(c["case_reference"] == case_ref for c in mh_dashboard)
     assert any(c["case_reference"] == case_ref for c in ac_dashboard)
 

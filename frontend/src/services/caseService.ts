@@ -19,6 +19,7 @@ export interface CaseFilterParams {
   urgency?: UrgencyLevel | "";
   department_code?: string;
   overdue_only?: boolean;
+  emergency_only?: boolean;
 }
 
 export const caseService = {
@@ -51,6 +52,7 @@ export const caseService = {
     if (filters?.urgency) params.urgency = filters.urgency;
     if (filters?.department_code) params.department_code = filters.department_code;
     if (filters?.overdue_only) params.overdue_only = filters.overdue_only;
+    if (filters?.emergency_only) params.emergency_only = filters.emergency_only;
 
     const { data } = await apiClient.get<SupportCaseStaff[]>("/departments/me/cases", {
       params,
@@ -105,6 +107,17 @@ export const caseService = {
     const { data } = await apiClient.post<SupportCaseStaffDetail>(
       `/departments/me/cases/${encodeURIComponent(caseReference)}/participants`,
       payload
+    );
+    return data;
+  },
+
+  async completeWorkflowStep(
+    caseReference: string,
+    handoffNotes?: string
+  ): Promise<SupportCaseStaffDetail> {
+    const { data } = await apiClient.post<SupportCaseStaffDetail>(
+      `/departments/me/cases/${encodeURIComponent(caseReference)}/workflow/complete-step`,
+      { handoff_notes: handoffNotes || null }
     );
     return data;
   },

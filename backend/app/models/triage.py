@@ -39,12 +39,16 @@ class TriageAssessment(Base, TimestampMixin):
         nullable=False,
         index=True,
     )
+    is_emergency: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    emergency_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     suggested_department_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid,
         ForeignKey("departments.id", ondelete="SET NULL"),
         nullable=True,
     )
     suggested_department_code: Mapped[str] = mapped_column(String(64), nullable=False)
+    involved_department_codes: Mapped[list[Any]] = mapped_column(JSON, nullable=False, default=list)
+    workflow_plan_snapshot: Mapped[list[Any]] = mapped_column(JSON, nullable=False, default=list)
     recommendation_reason: Mapped[str] = mapped_column(Text, nullable=False)
     case_summary: Mapped[str] = mapped_column(Text, nullable=False)
     requires_human_review: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

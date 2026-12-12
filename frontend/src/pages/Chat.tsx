@@ -11,7 +11,7 @@ import {
 import { Link, useSearchParams } from "react-router-dom";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { Loading } from "../components/Loading";
-import { UrgencyBadge } from "../components/StatusBadge";
+import { EmergencyBadge, UrgencyBadge } from "../components/StatusBadge";
 import { extractApiErrorMessage } from "../services/api";
 import { caseService } from "../services/caseService";
 import { chatService } from "../services/chatService";
@@ -33,6 +33,8 @@ export function Chat() {
   const [additionalNotes, setAdditionalNotes] = useState("");
 
   const [assessment, setAssessment] = useState<TriageAssessment | null>(null);
+  const [questionsAskedCount, setQuestionsAskedCount] = useState<number>(0);
+  const [intakePhase, setIntakePhase] = useState<string>("GATHERING_INFO");
   const [selectedDeptCode, setSelectedDeptCode] = useState<string>("");
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [createdCase, setCreatedCase] = useState<SupportCaseStudentDetail | null>(null);
@@ -75,6 +77,8 @@ export function Chat() {
       const detail = await chatService.getSession(sessionId);
       setMessages(detail.messages);
       setLinkedRefs(detail.linked_case_references);
+      setQuestionsAskedCount(detail.questions_asked_count ?? 0);
+      setIntakePhase(detail.intake_phase ?? "GATHERING_INFO");
       const lastStudentMsg = [...detail.messages]
         .reverse()
         .find((m) => m.sender_type === "STUDENT");
@@ -197,9 +201,21 @@ export function Chat() {
         return next;
       });
       setUpdatedConcernText(exchange.student_message.content);
+      if (exchange.questions_asked_count !== undefined) {
+        setQuestionsAskedCount(exchange.questions_asked_count);
+      }
+      if (exchange.intake_phase) {
+        setIntakePhase(exchange.intake_phase);
+      }
 
-      // Immediately fetch structured triage & recommendations from backend
-      await runTriage(targetSessionId);
+      if (exchange.latest_triage) {
+        setAssessment(exchange.latest_triage);
+        setUpdatedConcernText(exchange.latest_triage.concern_text);
+        setSelectedDeptCode(
+          exchange.latest_triage.recommendations[0]?.department_code ||
+            exchange.latest_triage.suggested_department_code
+        );
+      }
       const updatedList = await chatService.listSessions();
       setSessions(updatedList);
     } catch (err) {
@@ -214,6 +230,31 @@ export function Chat() {
     if (!activeSessionId || !updatedConcernText.trim()) return;
     setError(null);
     await runTriage(activeSessionId, updatedConcernText.trim());
+  };
+
+  const handleQuickConfirmAndSubmit = async () => {
+    if (!activeSessionId) return;
+    setSubmittingCase(true);
+    setError(null);
+    try {
+      const created = await caseService.createSupportCase(activeSessionId, {
+        confirm_submission: true,
+        additional_notes: additionalNotes.trim() || undefined,
+      });
+      setCreatedCase(created);
+      setIntakePhase("CASE_SUBMITTED");
+      setLinkedRefs((prev) =>
+        prev.includes(created.case_reference) ? prev : [...prev, created.case_reference]
+      );
+      const detail = await chatService.getSession(activeSessionId);
+      if (detail.latest_triage) {
+        setAssessment(detail.latest_triage);
+      }
+    } catch (err) {
+      setError(extractApiErrorMessage(err));
+    } finally {
+      setSubmittingCase(false);
+    }
   };
 
   const handleConfirmCreateCase = async () => {
@@ -425,14 +466,26 @@ export function Chat() {
             )}
 
             {activeSessionId && messages.length > 0 && !assessment && !analyzing && (
-              <div style={{ marginTop: "0.75rem" }}>
+              <div style={{ marginTop: "0.75rem", display: "flex", gap: "0.6rem", alignItems: "center", flexWrap: "wrap" }}>
+                <span className="badge badge-gray">
+                  Questions: {questionsAskedCount} / 5 ({intakePhase})
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={submittingCase}
+                  onClick={() => void handleQuickConfirmAndSubmit()}
+                >
+                  <CheckCircle2 size={15} />
+                  {submittingCase ? "Submitting..." : "Confirm & Submit with Current Info"}
+                </button>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
                   onClick={() => void runTriage(activeSessionId)}
                 >
                   <Bot size={15} />
-                  Run Triage Analysis on Session
+                  Preview Routing Plan
                 </button>
               </div>
             )}
@@ -454,6 +507,7 @@ export function Chat() {
                   )}
                   <span className="badge badge-blue">{assessment.concern_category}</span>
                   <UrgencyBadge urgency={assessment.urgency} />
+                  <EmergencyBadge isEmergency={assessment.is_emergency} />
                   {assessment.requires_human_review && (
                     <span className="badge badge-red">
                       <AlertTriangle size={12} /> Human Review Flagged
@@ -461,6 +515,14 @@ export function Chat() {
                   )}
                 </div>
               </div>
+
+              {assessment.is_emergency && (
+                <div className="alert-error" style={{ marginBottom: "0.85rem" }}>
+                  <strong>EMERGENCY PRIORITY:</strong>{" "}
+                  {assessment.emergency_reason ||
+                    "This concern has been flagged as an emergency and pushed to the top of department queues."}
+                </div>
+              )}
 
               <div className="alert-info">
                 <div>
@@ -471,6 +533,19 @@ export function Chat() {
                   <span className="mono">{assessment.suggested_department_code}</span> —{" "}
                   {assessment.recommendation_reason}
                 </div>
+                {assessment.workflow_steps && assessment.workflow_steps.length > 0 && (
+                  <div style={{ marginTop: "0.55rem" }}>
+                    <strong>Planned Multi-Department Workflow:</strong>
+                    <ol style={{ margin: "0.35rem 0 0 1.25rem", padding: 0 }}>
+                      {assessment.workflow_steps.map((step) => (
+                        <li key={step.step_order} style={{ marginBottom: "0.25rem" }}>
+                          <strong>Step {step.step_order} ({step.department_code}):</strong>{" "}
+                          {step.title} — <span className="muted-text">{step.instructions}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
               </div>
 
               {/* Update concern without creating a new session */}

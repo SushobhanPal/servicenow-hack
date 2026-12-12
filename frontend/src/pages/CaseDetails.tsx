@@ -10,7 +10,7 @@ import {
 import { Link, useParams } from "react-router-dom";
 import { ErrorMessage } from "../components/ErrorMessage";
 import { Loading } from "../components/Loading";
-import { StatusBadge, UrgencyBadge } from "../components/StatusBadge";
+import { EmergencyBadge, StatusBadge, UrgencyBadge } from "../components/StatusBadge";
 import { getHomeRouteForRole, useAuth } from "../context/AuthContext";
 import { extractApiErrorMessage } from "../services/api";
 import { caseService } from "../services/caseService";
@@ -19,6 +19,7 @@ import type { Department } from "../types/department";
 import type {
   ActivityVisibility,
   CaseStatus,
+  CaseWorkflowStep,
   SupportCaseStaffDetail,
   SupportCaseStudentDetail,
 } from "../types/supportCase";
@@ -68,6 +69,7 @@ export function CaseDetails() {
 
   const [shareDeptCode, setShareDeptCode] = useState("");
   const [shareReason, setShareReason] = useState("");
+  const [handoffNotes, setHandoffNotes] = useState("");
 
   const loadCase = useCallback(async () => {
     if (!caseReference || !user) return;
@@ -209,6 +211,40 @@ export function CaseDetails() {
     }
   };
 
+  const handleCompleteWorkflowStep = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!caseReference) return;
+    setActionBusy(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const updated = await caseService.completeWorkflowStep(
+        caseReference,
+        handoffNotes.trim() || undefined
+      );
+      setStaffCase(updated);
+      setHandoffNotes("");
+      setSuccessMsg(
+        updated.current_step_order
+          ? `Step completed and handed off to ${updated.current_step_department_name || "next department"}.`
+          : "Final workflow step completed. Case resolved!"
+      );
+    } catch (err) {
+      setError(extractApiErrorMessage(err));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const activeWorkflowStep: CaseWorkflowStep | undefined = staffCase?.workflow_steps?.find(
+    (s) => s.status === "ACTIVE"
+  );
+  const canCompleteActiveStep = Boolean(
+    activeWorkflowStep &&
+      (user?.role === "ADMIN" ||
+        user?.departments.some((d) => d.department_code === activeWorkflowStep.department_code))
+  );
+
   const backPath =
     user?.role === "STUDENT"
       ? "/student/cases"
@@ -247,6 +283,7 @@ export function CaseDetails() {
                 </div>
               </div>
               <div style={{ display: "flex", gap: "0.5rem" }}>
+                <EmergencyBadge isEmergency={studentCase.is_emergency} />
                 <UrgencyBadge urgency={studentCase.urgency} />
                 <StatusBadge status={studentCase.status} />
               </div>
@@ -277,6 +314,52 @@ export function CaseDetails() {
               ))}
             </div>
           </section>
+
+          {studentCase.workflow_steps && studentCase.workflow_steps.length > 0 && (
+            <section className="card">
+              <h2 style={{ fontSize: "1.05rem", marginBottom: "0.75rem" }}>
+                Multi-Department Workflow Progress
+              </h2>
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
+                {studentCase.workflow_steps.map((step) => (
+                  <div
+                    key={step.id}
+                    style={{
+                      padding: "0.7rem 0.9rem",
+                      borderRadius: "8px",
+                      border: "1px solid var(--border-color)",
+                      background:
+                        step.status === "ACTIVE"
+                          ? "#eef4ff"
+                          : step.status === "COMPLETED"
+                          ? "#f0fdf4"
+                          : "var(--bg-muted)",
+                    }}
+                  >
+                    <div className="card-header" style={{ marginBottom: "0.25rem" }}>
+                      <strong>
+                        Step {step.step_order}: {step.department_name} — {step.title}
+                      </strong>
+                      <span
+                        className={`badge ${
+                          step.status === "COMPLETED"
+                            ? "badge-green"
+                            : step.status === "ACTIVE"
+                            ? "badge-blue"
+                            : "badge-gray"
+                        }`}
+                      >
+                        {step.status}
+                      </span>
+                    </div>
+                    <div className="muted-text" style={{ fontSize: "0.86rem" }}>
+                      {step.instructions}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
 
           <section className="card">
             <h2 style={{ fontSize: "1.05rem", marginBottom: "0.75rem" }}>
@@ -478,6 +561,102 @@ export function CaseDetails() {
               </p>
             )}
           </section>
+
+          {/* Multi-Department Workflow Pipeline & Handoff */}
+          {staffCase.workflow_steps && staffCase.workflow_steps.length > 0 && (
+            <section className="card">
+              <div className="card-header" style={{ marginBottom: "0.75rem" }}>
+                <h2 style={{ fontSize: "1.05rem", margin: 0 }}>
+                  Multi-Department Workflow ({staffCase.workflow_steps.length} Steps)
+                </h2>
+                <div style={{ display: "flex", gap: "0.4rem" }}>
+                  <EmergencyBadge isEmergency={staffCase.is_emergency} />
+                  {activeWorkflowStep && (
+                    <span className="badge badge-blue">
+                      Active: Step {activeWorkflowStep.step_order} ({activeWorkflowStep.department_name})
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem", marginBottom: "1rem" }}>
+                {staffCase.workflow_steps.map((step) => (
+                  <div
+                    key={step.id}
+                    style={{
+                      padding: "0.75rem 0.9rem",
+                      borderRadius: "8px",
+                      border: "1px solid var(--border-color)",
+                      background:
+                        step.status === "ACTIVE"
+                          ? "#eef4ff"
+                          : step.status === "COMPLETED"
+                          ? "#f0fdf4"
+                          : "var(--bg-muted)",
+                    }}
+                  >
+                    <div className="card-header" style={{ marginBottom: "0.25rem" }}>
+                      <strong>
+                        Step {step.step_order}: {step.department_name} ({step.department_code}) — {step.title}
+                      </strong>
+                      <span
+                        className={`badge ${
+                          step.status === "COMPLETED"
+                            ? "badge-green"
+                            : step.status === "ACTIVE"
+                            ? "badge-blue"
+                            : "badge-gray"
+                        }`}
+                      >
+                        {step.status}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: "0.88rem" }}>{step.instructions}</div>
+                    {step.handoff_notes && (
+                      <div className="muted-text" style={{ fontSize: "0.84rem", marginTop: "0.35rem" }}>
+                        <strong>Handoff Notes:</strong> {step.handoff_notes}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {activeWorkflowStep && canCompleteActiveStep && (
+                <form onSubmit={handleCompleteWorkflowStep}>
+                  <div className="form-group">
+                    <label htmlFor="handoffNotes" className="form-label">
+                      Complete Step {activeWorkflowStep.step_order} ({activeWorkflowStep.department_name}) &amp; Hand Off
+                    </label>
+                    <textarea
+                      id="handoffNotes"
+                      rows={2}
+                      className="form-textarea"
+                      placeholder="Optional notes for the next department..."
+                      value={handoffNotes}
+                      onChange={(e) => setHandoffNotes(e.target.value)}
+                    />
+                  </div>
+                  <button type="submit" className="btn" disabled={actionBusy}>
+                    <CheckCircle2 size={15} />
+                    {actionBusy
+                      ? "Completing Step..."
+                      : staffCase.workflow_steps.some(
+                          (s) => s.step_order > activeWorkflowStep.step_order
+                        )
+                      ? "Complete My Step & Send to Next Department"
+                      : "Complete Final Step & Resolve Case"}
+                  </button>
+                </form>
+              )}
+
+              {activeWorkflowStep && !canCompleteActiveStep && (
+                <div className="alert-info" style={{ marginBottom: 0 }}>
+                  Waiting for <strong>{activeWorkflowStep.department_name}</strong> to complete Step{" "}
+                  {activeWorkflowStep.step_order} before your department&apos;s turn begins.
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Participating Departments & Staff */}
           <div className="grid-2">

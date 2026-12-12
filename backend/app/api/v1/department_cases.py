@@ -14,6 +14,7 @@ from app.schemas.support_case import (
     CaseUpdateNoteRequest,
     SupportCaseStaffDetail,
     SupportCaseStaffRead,
+    WorkflowCompleteStepRequest,
 )
 from app.services import admin_service, assignment_service, case_service
 
@@ -38,10 +39,11 @@ def list_my_department_cases(
     urgency: UrgencyLevel | None = Query(default=None),
     department_code: str | None = Query(default=None),
     overdue_only: bool = Query(default=False),
+    emergency_only: bool = Query(default=False),
     user: User = Depends(require_roles(*_STAFF_ROLES)),
     db: Session = Depends(get_db),
 ) -> list[SupportCaseStaffRead]:
-    """List cases belonging to the staff member's authorized departments (or coordinator scope)."""
+    """List cases belonging to the staff member's authorized departments (emergencies prioritized first)."""
     return case_service.list_department_cases(
         db,
         user=user,
@@ -49,6 +51,7 @@ def list_my_department_cases(
         urgency_filter=urgency,
         department_code=department_code,
         overdue_only=overdue_only,
+        emergency_only=emergency_only,
     )
 
 
@@ -58,12 +61,12 @@ def list_department_dashboard_cases(
     status: CaseStatus | None = Query(default=None),
     urgency: UrgencyLevel | None = Query(default=None),
     overdue_only: bool = Query(default=False),
+    emergency_only: bool = Query(default=False),
     user: User = Depends(require_roles(*_STAFF_ROLES)),
     db: Session = Depends(get_db),
 ) -> list[SupportCaseStaffRead]:
     """
-    Department-specific dashboard endpoint for any configured department code
-    (e.g. MENTAL_HEALTH, ACADEMIC_SUPPORT, FINANCIAL_AID, STUDENT_WELFARE, ACCESSIBILITY).
+    Department-specific dashboard endpoint for any configured department code.
     """
     return case_service.list_department_cases(
         db,
@@ -72,6 +75,7 @@ def list_department_dashboard_cases(
         urgency_filter=urgency,
         department_code=department_code,
         overdue_only=overdue_only,
+        emergency_only=emergency_only,
     )
 
 
@@ -159,6 +163,27 @@ def add_case_participant(
     """
     ip_address = request.client.host if request.client else None
     return case_service.add_case_participant_or_department(
+        db,
+        user=user,
+        case_reference=case_reference,
+        payload=payload,
+        ip_address=ip_address,
+    )
+
+
+@router.post("/me/cases/{case_reference}/workflow/complete-step", response_model=SupportCaseStaffDetail)
+def complete_workflow_step(
+    case_reference: str,
+    payload: WorkflowCompleteStepRequest,
+    request: Request,
+    user: User = Depends(require_roles(*_STAFF_ROLES)),
+    db: Session = Depends(get_db),
+) -> SupportCaseStaffDetail:
+    """
+    Complete the currently active workflow step for this case and hand off to the next department.
+    """
+    ip_address = request.client.host if request.client else None
+    return case_service.complete_workflow_step(
         db,
         user=user,
         case_reference=case_reference,

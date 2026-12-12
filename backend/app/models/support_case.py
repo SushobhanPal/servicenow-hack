@@ -6,6 +6,7 @@ from sqlalchemy import (
     DateTime,
     Enum,
     ForeignKey,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -14,7 +15,13 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
-from app.models.enums import AssignmentStatus, CaseStatus, ConcernCategory, UrgencyLevel
+from app.models.enums import (
+    AssignmentStatus,
+    CaseStatus,
+    ConcernCategory,
+    UrgencyLevel,
+    WorkflowStepStatus,
+)
 from app.models.mixins import TimestampMixin, utcnow
 
 
@@ -76,6 +83,9 @@ class SupportCase(Base, TimestampMixin):
         default=CaseStatus.NEW,
         index=True,
     )
+    is_emergency: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    emergency_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    current_step_order: Mapped[int | None] = mapped_column(Integer, nullable=True)
     requires_human_review: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     student_confirmed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -112,6 +122,12 @@ class SupportCase(Base, TimestampMixin):
         back_populates="support_case",
         cascade="all, delete-orphan",
         order_by="CaseActivity.created_at.asc()",
+    )
+    workflow_steps = relationship(
+        "CaseWorkflowStep",
+        back_populates="support_case",
+        cascade="all, delete-orphan",
+        order_by="CaseWorkflowStep.step_order.asc()",
     )
 
 
@@ -231,3 +247,45 @@ class CaseAssignment(Base, TimestampMixin):
     department = relationship("Department")
     assigned_to = relationship("User", foreign_keys=[assigned_to_user_id])
     assigned_by = relationship("User", foreign_keys=[assigned_by_user_id])
+
+
+class CaseWorkflowStep(Base, TimestampMixin):
+    __tablename__ = "case_workflow_steps"
+    __table_args__ = (
+        UniqueConstraint("case_id", "step_order", name="uq_case_workflow_step_order"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    case_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("support_cases.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    step_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    department_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("departments.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    instructions: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[WorkflowStepStatus] = mapped_column(
+        Enum(WorkflowStepStatus, native_enum=False, length=32),
+        default=WorkflowStepStatus.PENDING,
+        nullable=False,
+        index=True,
+    )
+    handoff_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid,
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    support_case = relationship("SupportCase", back_populates="workflow_steps")
+    department = relationship("Department")
+    completed_by_user = relationship("User", foreign_keys=[completed_by_user_id])

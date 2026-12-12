@@ -12,6 +12,7 @@ from app.core.exceptions import (
     PermissionDeniedError,
     ValidationAppError,
 )
+from app.integrations.llm import BaseLLMProvider
 from app.models.case_activity import CaseActivity
 from app.models.chat import ChatSession
 from app.models.department import Department, DepartmentMembership
@@ -19,14 +20,17 @@ from app.models.enums import (
     ActivityUpdateType,
     ActivityVisibility,
     CaseStatus,
+    IntakePhase,
     NotificationType,
     UrgencyLevel,
     UserRole,
+    WorkflowStepStatus,
 )
 from app.models.support_case import (
     CaseAssignment,
     CaseDepartmentLink,
     CaseParticipant,
+    CaseWorkflowStep,
     SupportCase,
 )
 from app.models.triage import TriageAssessment
@@ -41,17 +45,21 @@ from app.schemas.support_case import (
     CaseStatusUpdateRequest,
     CaseStudentChatSessionRead,
     CaseUpdateNoteRequest,
+    CaseWorkflowStepRead,
     SupportCaseCreateRequest,
     SupportCaseStaffDetail,
     SupportCaseStaffRead,
     SupportCaseStudentDetail,
     SupportCaseStudentRead,
+    WorkflowCompleteStepRequest,
 )
+from app.schemas.triage import TriageAnalyzeRequest, WorkflowStepPlan
 from app.services.audit_service import record_audit_event
 from app.services.notification_service import (
     create_notification,
     notify_department_staff,
 )
+from app.services.triage_service import analyze_session_concern
 
 _ALLOWED_STATUS_TRANSITIONS: dict[CaseStatus, set[CaseStatus]] = {
     CaseStatus.NEW: {
@@ -140,6 +148,8 @@ def _load_case_full(db: Session, case_reference: str) -> SupportCase:
             joinedload(SupportCase.assignments).joinedload(CaseAssignment.department),
             joinedload(SupportCase.activities).joinedload(CaseActivity.department),
             joinedload(SupportCase.activities).joinedload(CaseActivity.staff_user),
+            joinedload(SupportCase.workflow_steps).joinedload(CaseWorkflowStep.department),
+            joinedload(SupportCase.workflow_steps).joinedload(CaseWorkflowStep.completed_by_user),
         )
         .where(SupportCase.case_reference == case_reference.strip().upper())
     )
@@ -226,17 +236,76 @@ def _filter_activities_for_user(
     return visible
 
 
+def _serialize_workflow_steps(case: SupportCase) -> list[CaseWorkflowStepRead]:
+    steps = sorted(case.workflow_steps, key=lambda s: s.step_order)
+    return [
+        CaseWorkflowStepRead(
+            id=step.id,
+            case_id=step.case_id,
+            step_order=step.step_order,
+            department_id=step.department_id,
+            department_code=step.department.code,
+            department_name=step.department.name,
+            title=step.title,
+            instructions=step.instructions,
+            status=step.status,
+            handoff_notes=step.handoff_notes,
+            activated_at=step.activated_at,
+            completed_at=step.completed_at,
+            completed_by_user_id=step.completed_by_user_id,
+            completed_by_name=(
+                step.completed_by_user.full_name if step.completed_by_user else None
+            ),
+        )
+        for step in steps
+    ]
+
+
+def _get_active_step(case: SupportCase) -> CaseWorkflowStep | None:
+    for step in sorted(case.workflow_steps, key=lambda s: s.step_order):
+        if step.status == WorkflowStepStatus.ACTIVE:
+            return step
+    return None
+
+
+def _compute_my_dept_step_status(
+    case: SupportCase,
+    user_dept_ids: set[uuid.UUID],
+) -> str | None:
+    if not case.workflow_steps:
+        return None
+    if not user_dept_ids:
+        active = _get_active_step(case)
+        return "YOUR_TURN" if active else "COMPLETED"
+    dept_steps = [s for s in case.workflow_steps if s.department_id in user_dept_ids]
+    if not dept_steps:
+        return None
+    if any(s.status == WorkflowStepStatus.ACTIVE for s in dept_steps):
+        return "YOUR_TURN"
+    if any(s.status == WorkflowStepStatus.PENDING for s in dept_steps):
+        return "PENDING_PREVIOUS"
+    return "COMPLETED"
+
+
 def _to_student_read(case: SupportCase) -> SupportCaseStudentRead:
+    active_step = _get_active_step(case)
     return SupportCaseStudentRead(
         id=case.id,
         case_reference=case.case_reference,
         chat_session_id=case.chat_session_id,
         concern_category=case.concern_category,
         urgency=case.urgency,
+        is_emergency=case.is_emergency,
+        emergency_reason=case.emergency_reason,
         primary_department_id=case.primary_department_id,
         primary_department_name=case.primary_department.name,
         primary_department_code=case.primary_department.code,
         status=case.status,
+        current_step_order=case.current_step_order,
+        current_step_department_name=(
+            active_step.department.name if active_step and active_step.department else None
+        ),
+        total_workflow_steps=len(case.workflow_steps),
         case_summary=case.case_summary,
         created_at=case.created_at,
         updated_at=case.updated_at,
@@ -265,6 +334,7 @@ def _to_student_detail(case: SupportCase, student: User) -> SupportCaseStudentDe
         **_to_student_read(case).model_dump(),
         original_concern=case.original_concern,
         participating_departments=links,
+        workflow_steps=_serialize_workflow_steps(case),
         updates=updates,
     )
 
@@ -280,7 +350,12 @@ def _is_case_overdue(case: SupportCase) -> bool:
     return datetime.now(timezone.utc) > due
 
 
-def _to_staff_read(case: SupportCase) -> SupportCaseStaffRead:
+def _to_staff_read(
+    case: SupportCase,
+    *,
+    user_dept_ids: set[uuid.UUID] | None = None,
+) -> SupportCaseStaffRead:
+    active_step = _get_active_step(case)
     return SupportCaseStaffRead(
         id=case.id,
         case_reference=case.case_reference,
@@ -292,6 +367,8 @@ def _to_staff_read(case: SupportCase) -> SupportCaseStaffRead:
         case_summary=case.case_summary,
         concern_category=case.concern_category,
         urgency=case.urgency,
+        is_emergency=case.is_emergency,
+        emergency_reason=case.emergency_reason,
         primary_department_id=case.primary_department_id,
         primary_department_code=case.primary_department.code,
         primary_department_name=case.primary_department.name,
@@ -301,6 +378,19 @@ def _to_staff_read(case: SupportCase) -> SupportCaseStaffRead:
             case.assigned_staff.full_name if case.assigned_staff else None
         ),
         status=case.status,
+        current_step_order=case.current_step_order,
+        current_step_department_code=(
+            active_step.department.code if active_step and active_step.department else None
+        ),
+        current_step_department_name=(
+            active_step.department.name if active_step and active_step.department else None
+        ),
+        total_workflow_steps=len(case.workflow_steps),
+        my_department_step_status=(
+            _compute_my_dept_step_status(case, user_dept_ids)
+            if user_dept_ids is not None
+            else None
+        ),
         requires_human_review=case.requires_human_review,
         is_overdue=_is_case_overdue(case),
         due_at=case.due_at,
@@ -397,13 +487,14 @@ def _to_staff_detail(
         originating_session_id=case.chat_session_id,
     )
     return SupportCaseStaffDetail(
-        **_to_staff_read(case).model_dump(),
+        **_to_staff_read(case, user_dept_ids=user_dept_ids).model_dump(),
         conversation_context=case.conversation_context,
         student_chat_sessions=student_chats,
         participating_departments=links,
         participants=participants,
         assignments=assignments,
         activities=activities,
+        workflow_steps=_serialize_workflow_steps(case),
     )
 
 
@@ -414,6 +505,7 @@ def create_support_case(
     session_id: uuid.UUID,
     payload: SupportCaseCreateRequest,
     ip_address: str | None = None,
+    llm_provider: BaseLLMProvider | None = None,
 ) -> SupportCaseStudentDetail:
     """
     Create ONE centralized Support Case after explicit student confirmation.
@@ -454,9 +546,26 @@ def create_support_case(
             .order_by(TriageAssessment.created_at.desc())
         )
         if not assessment:
-            raise ValidationAppError(
-                "No triage assessment exists for this chat session. Please run triage analysis first."
+            if llm_provider is None:
+                raise ValidationAppError(
+                    "No triage assessment exists for this chat session. Please run triage analysis first."
+                )
+            analyze_session_concern(
+                db,
+                student_id=student.id,
+                payload=TriageAnalyzeRequest(session_id=session.id),
+                llm_provider=llm_provider,
             )
+            assessment = db.scalar(
+                select(TriageAssessment)
+                .where(
+                    TriageAssessment.session_id == session.id,
+                    TriageAssessment.student_id == student.id,
+                )
+                .order_by(TriageAssessment.created_at.desc())
+            )
+            if not assessment:
+                raise ValidationAppError("Could not generate triage assessment for this session.")
 
     if payload.chosen_department_code:
         primary_dept = db.scalar(
@@ -512,6 +621,47 @@ def create_support_case(
         else CaseStatus.TRIAGED
     )
 
+    raw_steps = [
+        WorkflowStepPlan.model_validate(item)
+        for item in (assessment.workflow_plan_snapshot or [])
+    ]
+    if not raw_steps:
+        raw_steps = [
+            WorkflowStepPlan(
+                step_order=1,
+                department_code=primary_dept.code,
+                title=f"Initial Review ({primary_dept.name})",
+                instructions=assessment.case_summary,
+            )
+        ]
+
+    # Resolve all involved departments from the workflow steps + chosen primary_dept
+    dept_by_code: dict[str, Department] = {primary_dept.code: primary_dept}
+    needed_codes = [s.department_code for s in raw_steps] + list(
+        assessment.involved_department_codes or []
+    )
+    for code in needed_codes:
+        c = code.strip().upper()
+        if c not in dept_by_code:
+            d = db.scalar(
+                select(Department).where(Department.code == c, Department.is_active.is_(True))
+            )
+            if d:
+                dept_by_code[c] = d
+
+    valid_steps = [s for s in raw_steps if s.department_code in dept_by_code]
+    if not valid_steps:
+        valid_steps = [
+            WorkflowStepPlan(
+                step_order=1,
+                department_code=primary_dept.code,
+                title=f"Initial Review ({primary_dept.name})",
+                instructions=assessment.case_summary,
+            )
+        ]
+
+    now_ts = datetime.now(timezone.utc)
+
     try:
         case_ref = generate_unique_case_reference(db)
         support_case = SupportCase(
@@ -524,24 +674,57 @@ def create_support_case(
             case_summary=assessment.case_summary,
             concern_category=assessment.concern_category,
             urgency=assessment.urgency,
+            is_emergency=assessment.is_emergency,
+            emergency_reason=assessment.emergency_reason,
+            current_step_order=1,
             primary_department_id=primary_dept.id,
             recommended_department_id=recommended_dept_id,
             status=initial_status,
             requires_human_review=assessment.requires_human_review,
-            student_confirmed_at=datetime.now(timezone.utc),
+            student_confirmed_at=now_ts,
             due_at=_calculate_due_at(assessment.urgency),
         )
         db.add(support_case)
         db.flush()
 
-        dept_link = CaseDepartmentLink(
-            case_id=support_case.id,
-            department_id=primary_dept.id,
-            is_primary=True,
-            added_by_user_id=student.id,
-            reason="Primary department selected during student case submission.",
-        )
-        db.add(dept_link)
+        # Link primary and all workflow-involved departments (never duplicate the case)
+        linked_dept_ids: set[uuid.UUID] = set()
+        for dept_code, dept_obj in dept_by_code.items():
+            if dept_obj.id in linked_dept_ids:
+                continue
+            linked_dept_ids.add(dept_obj.id)
+            is_prim = dept_obj.id == primary_dept.id
+            db.add(
+                CaseDepartmentLink(
+                    case_id=support_case.id,
+                    department_id=dept_obj.id,
+                    is_primary=is_prim,
+                    added_by_user_id=student.id,
+                    reason=(
+                        "Primary department (Step 1) in support workflow."
+                        if is_prim
+                        else "Involved department in multi-department support workflow."
+                    ),
+                )
+            )
+
+        # Create ordered workflow steps (Step 1 ACTIVE, Steps 2+ PENDING)
+        for idx, step_plan in enumerate(valid_steps, start=1):
+            step_dept = dept_by_code[step_plan.department_code]
+            is_first = idx == 1
+            db.add(
+                CaseWorkflowStep(
+                    case_id=support_case.id,
+                    step_order=idx,
+                    department_id=step_dept.id,
+                    title=step_plan.title,
+                    instructions=step_plan.instructions,
+                    status=WorkflowStepStatus.ACTIVE if is_first else WorkflowStepStatus.PENDING,
+                    activated_at=now_ts if is_first else None,
+                )
+            )
+
+        session.intake_phase = IntakePhase.CASE_SUBMITTED
 
         db.add(
             CaseActivity(
@@ -550,8 +733,9 @@ def create_support_case(
                 staff_user_id=student.id,
                 update_type=ActivityUpdateType.CASE_CREATED,
                 content=(
-                    f"Support case {case_ref} created by student and routed to "
-                    f"{primary_dept.name}."
+                    f"Support case {case_ref} created"
+                    + (" [EMERGENCY]" if assessment.is_emergency else "")
+                    + f" with a {len(valid_steps)}-step workflow starting at {primary_dept.name}."
                 ),
                 visibility=ActivityVisibility.STUDENT_VISIBLE,
                 previous_status=None,
@@ -561,17 +745,36 @@ def create_support_case(
 
         notify_type = (
             NotificationType.HIGH_URGENCY_ALERT
-            if assessment.urgency == UrgencyLevel.HIGH
+            if (assessment.is_emergency or assessment.urgency == UrgencyLevel.HIGH)
             else NotificationType.CASE_CREATED
         )
-        notify_department_staff(
-            db,
-            department_id=primary_dept.id,
-            notification_type=notify_type,
-            title=f"New {assessment.urgency.value} urgency case: {case_ref}",
-            message=f"A new support case ({case_ref}) has been routed to {primary_dept.name}.",
-            case_id=support_case.id,
-        )
+        prefix_tag = "[EMERGENCY] " if assessment.is_emergency else ""
+        notified_dept_ids: set[uuid.UUID] = set()
+        for idx, step_plan in enumerate(valid_steps, start=1):
+            step_dept = dept_by_code[step_plan.department_code]
+            if step_dept.id in notified_dept_ids:
+                continue
+            notified_dept_ids.add(step_dept.id)
+            if idx == 1:
+                msg = (
+                    f"{prefix_tag}Case {case_ref} requires your department's action first "
+                    f"(Step 1 of {len(valid_steps)}: {step_plan.title})."
+                )
+                n_type = notify_type
+            else:
+                msg = (
+                    f"{prefix_tag}Case {case_ref} includes your department at Step {idx} "
+                    f"(currently pending earlier steps)."
+                )
+                n_type = NotificationType.WORKFLOW_TURN
+            notify_department_staff(
+                db,
+                department_id=step_dept.id,
+                notification_type=n_type,
+                title=f"{prefix_tag}New workflow case: {case_ref}",
+                message=msg,
+                case_id=support_case.id,
+            )
 
         record_audit_event(
             db,
@@ -583,6 +786,8 @@ def create_support_case(
             details={
                 "primary_department_code": primary_dept.code,
                 "urgency": assessment.urgency.value,
+                "is_emergency": assessment.is_emergency,
+                "workflow_steps": len(valid_steps),
             },
         )
         db.commit()
@@ -624,6 +829,7 @@ def list_department_cases(
     urgency_filter: UrgencyLevel | None = None,
     department_code: str | None = None,
     overdue_only: bool = False,
+    emergency_only: bool = False,
 ) -> list[SupportCaseStaffRead]:
     user_dept_ids = _get_user_department_ids(db, user.id)
 
@@ -632,6 +838,7 @@ def list_department_cases(
         joinedload(SupportCase.assigned_staff),
         joinedload(SupportCase.primary_department),
         joinedload(SupportCase.department_links).joinedload(CaseDepartmentLink.department),
+        joinedload(SupportCase.workflow_steps).joinedload(CaseWorkflowStep.department),
     )
 
     if user.role == UserRole.DEPARTMENT_STAFF:
@@ -674,13 +881,24 @@ def list_department_cases(
         stmt = stmt.where(SupportCase.status == status_filter)
     if urgency_filter:
         stmt = stmt.where(SupportCase.urgency == urgency_filter)
+    if emergency_only:
+        stmt = stmt.where(SupportCase.is_emergency.is_(True))
 
-    stmt = stmt.order_by(SupportCase.created_at.desc())
+    stmt = stmt.order_by(SupportCase.is_emergency.desc(), SupportCase.created_at.desc())
     cases = db.scalars(stmt).unique().all()
 
-    results = [_to_staff_read(c) for c in cases]
+    urgency_order = {UrgencyLevel.HIGH: 0, UrgencyLevel.MEDIUM: 1, UrgencyLevel.LOW: 2}
+    results = [_to_staff_read(c, user_dept_ids=user_dept_ids) for c in cases]
     if overdue_only:
         results = [r for r in results if r.is_overdue]
+    results.sort(
+        key=lambda r: (
+            not r.is_emergency,
+            r.my_department_step_status != "YOUR_TURN",
+            urgency_order.get(r.urgency, 3),
+            -r.created_at.timestamp(),
+        )
+    )
     return results
 
 
@@ -826,6 +1044,147 @@ def update_case_status(
             details={
                 "from": current_status.value,
                 "to": target_status.value,
+            },
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    reloaded = _load_case_full(db, case.case_reference)
+    return _to_staff_detail(reloaded, db=db, user=user, user_dept_ids=user_dept_ids)
+
+
+def complete_workflow_step(
+    db: Session,
+    *,
+    user: User,
+    case_reference: str,
+    payload: WorkflowCompleteStepRequest,
+    ip_address: str | None = None,
+) -> SupportCaseStaffDetail:
+    """
+    Complete the currently ACTIVE workflow step and hand off to the next department,
+    or resolve the case if it was the final step.
+    """
+    case = _load_case_full(db, case_reference)
+    user_dept_ids = _authorize_staff_or_admin(db, user=user, case=case)
+
+    active_step = _get_active_step(case)
+    if not active_step:
+        raise ValidationAppError("There is no active workflow step remaining on this case.")
+
+    if user.role != UserRole.ADMIN and active_step.department_id not in user_dept_ids:
+        raise PermissionDeniedError(
+            f"Only {active_step.department.name} (or Admin) can complete Step {active_step.step_order}."
+        )
+
+    now_ts = datetime.now(timezone.utc)
+    handoff_notes = payload.handoff_notes.strip() if payload.handoff_notes else None
+    steps_sorted = sorted(case.workflow_steps, key=lambda s: s.step_order)
+    next_step = next(
+        (s for s in steps_sorted if s.step_order > active_step.step_order and s.status == WorkflowStepStatus.PENDING),
+        None,
+    )
+
+    try:
+        active_step.status = WorkflowStepStatus.COMPLETED
+        active_step.completed_at = now_ts
+        active_step.completed_by_user_id = user.id
+        active_step.handoff_notes = handoff_notes
+
+        if next_step:
+            next_step.status = WorkflowStepStatus.ACTIVE
+            next_step.activated_at = now_ts
+            case.current_step_order = next_step.step_order
+            if case.status in (CaseStatus.NEW, CaseStatus.TRIAGED, CaseStatus.AWAITING_REVIEW, CaseStatus.ASSIGNED):
+                case.status = CaseStatus.IN_PROGRESS
+
+            activity_msg = (
+                f"Step {active_step.step_order} ({active_step.department.name}) completed by "
+                f"{user.full_name}. Handed off to Step {next_step.step_order} ({next_step.department.name})."
+            )
+            if handoff_notes:
+                activity_msg += f" Handoff notes: {handoff_notes}"
+
+            db.add(
+                CaseActivity(
+                    case_id=case.id,
+                    department_id=active_step.department_id,
+                    staff_user_id=user.id,
+                    update_type=ActivityUpdateType.WORKFLOW_HANDOFF,
+                    content=activity_msg,
+                    visibility=ActivityVisibility.STUDENT_VISIBLE,
+                    previous_status=case.status,
+                    new_status=case.status,
+                )
+            )
+            prefix_tag = "[EMERGENCY] " if case.is_emergency else ""
+            notify_department_staff(
+                db,
+                department_id=next_step.department_id,
+                notification_type=NotificationType.WORKFLOW_TURN,
+                title=f"{prefix_tag}Your turn on case {case.case_reference}",
+                message=(
+                    f"{active_step.department.name} completed Step {active_step.step_order}. "
+                    f"Step {next_step.step_order} ({next_step.title}) is now active for your department."
+                ),
+                case_id=case.id,
+            )
+            create_notification(
+                db,
+                recipient_user_id=case.student_id,
+                case_id=case.id,
+                notification_type=NotificationType.CASE_STATUS_UPDATED,
+                title=f"Case {case.case_reference} moved to {next_step.department.name}",
+                message=(
+                    f"{active_step.department.name} completed their part. Your request is now with "
+                    f"{next_step.department.name} (Step {next_step.step_order} of {len(steps_sorted)})."
+                ),
+            )
+        else:
+            prev_status = case.status
+            case.status = CaseStatus.RESOLVED
+            case.resolved_at = now_ts
+            case.current_step_order = None
+            activity_msg = (
+                f"Final workflow step {active_step.step_order} ({active_step.department.name}) "
+                f"completed by {user.full_name}. Case marked RESOLVED."
+            )
+            if handoff_notes:
+                activity_msg += f" Summary: {handoff_notes}"
+
+            db.add(
+                CaseActivity(
+                    case_id=case.id,
+                    department_id=active_step.department_id,
+                    staff_user_id=user.id,
+                    update_type=ActivityUpdateType.WORKFLOW_HANDOFF,
+                    content=activity_msg,
+                    visibility=ActivityVisibility.STUDENT_VISIBLE,
+                    previous_status=prev_status,
+                    new_status=CaseStatus.RESOLVED,
+                )
+            )
+            create_notification(
+                db,
+                recipient_user_id=case.student_id,
+                case_id=case.id,
+                notification_type=NotificationType.CASE_STATUS_UPDATED,
+                title=f"Case {case.case_reference} resolved",
+                message="All departments in your support workflow have completed their actions.",
+            )
+
+        record_audit_event(
+            db,
+            actor_user_id=user.id,
+            action="WORKFLOW_STEP_COMPLETED",
+            resource_type="support_case",
+            resource_id=case.case_reference,
+            ip_address=ip_address,
+            details={
+                "completed_step": active_step.step_order,
+                "next_step": next_step.step_order if next_step else None,
             },
         )
         db.commit()
@@ -1007,6 +1366,147 @@ def add_case_participant_or_department(
             details={
                 "target_department_code": target_dept.code,
                 "staff_user_id": str(staff_user.id) if staff_user else None,
+            },
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    reloaded = _load_case_full(db, case.case_reference)
+    return _to_staff_detail(reloaded, db=db, user=user, user_dept_ids=user_dept_ids)
+
+
+def complete_workflow_step(
+    db: Session,
+    *,
+    user: User,
+    case_reference: str,
+    payload: WorkflowCompleteStepRequest,
+    ip_address: str | None = None,
+) -> SupportCaseStaffDetail:
+    """
+    Complete the currently ACTIVE workflow step and hand off to the next department,
+    or resolve the case if it was the final step.
+    """
+    case = _load_case_full(db, case_reference)
+    user_dept_ids = _authorize_staff_or_admin(db, user=user, case=case)
+
+    active_step = _get_active_step(case)
+    if not active_step:
+        raise ValidationAppError("There is no active workflow step remaining on this case.")
+
+    if user.role != UserRole.ADMIN and active_step.department_id not in user_dept_ids:
+        raise PermissionDeniedError(
+            f"Only {active_step.department.name} (or Admin) can complete Step {active_step.step_order}."
+        )
+
+    now_ts = datetime.now(timezone.utc)
+    handoff_notes = payload.handoff_notes.strip() if payload.handoff_notes else None
+    steps_sorted = sorted(case.workflow_steps, key=lambda s: s.step_order)
+    next_step = next(
+        (s for s in steps_sorted if s.step_order > active_step.step_order and s.status == WorkflowStepStatus.PENDING),
+        None,
+    )
+
+    try:
+        active_step.status = WorkflowStepStatus.COMPLETED
+        active_step.completed_at = now_ts
+        active_step.completed_by_user_id = user.id
+        active_step.handoff_notes = handoff_notes
+
+        if next_step:
+            next_step.status = WorkflowStepStatus.ACTIVE
+            next_step.activated_at = now_ts
+            case.current_step_order = next_step.step_order
+            if case.status in (CaseStatus.NEW, CaseStatus.TRIAGED, CaseStatus.AWAITING_REVIEW, CaseStatus.ASSIGNED):
+                case.status = CaseStatus.IN_PROGRESS
+
+            activity_msg = (
+                f"Step {active_step.step_order} ({active_step.department.name}) completed by "
+                f"{user.full_name}. Handed off to Step {next_step.step_order} ({next_step.department.name})."
+            )
+            if handoff_notes:
+                activity_msg += f" Handoff notes: {handoff_notes}"
+
+            db.add(
+                CaseActivity(
+                    case_id=case.id,
+                    department_id=active_step.department_id,
+                    staff_user_id=user.id,
+                    update_type=ActivityUpdateType.WORKFLOW_HANDOFF,
+                    content=activity_msg,
+                    visibility=ActivityVisibility.STUDENT_VISIBLE,
+                    previous_status=case.status,
+                    new_status=case.status,
+                )
+            )
+            prefix_tag = "[EMERGENCY] " if case.is_emergency else ""
+            notify_department_staff(
+                db,
+                department_id=next_step.department_id,
+                notification_type=NotificationType.WORKFLOW_TURN,
+                title=f"{prefix_tag}Your turn on case {case.case_reference}",
+                message=(
+                    f"{active_step.department.name} completed Step {active_step.step_order}. "
+                    f"Step {next_step.step_order} ({next_step.title}) is now active for your department."
+                ),
+                case_id=case.id,
+            )
+            create_notification(
+                db,
+                recipient_user_id=case.student_id,
+                case_id=case.id,
+                notification_type=NotificationType.CASE_STATUS_UPDATED,
+                title=f"Case {case.case_reference} moved to {next_step.department.name}",
+                message=(
+                    f"{active_step.department.name} completed their part. Your request is now with "
+                    f"{next_step.department.name} (Step {next_step.step_order} of {len(steps_sorted)})."
+                ),
+            )
+        else:
+            prev_status = case.status
+            case.status = CaseStatus.RESOLVED
+            case.resolved_at = now_ts
+            case.current_step_order = None
+            activity_msg = (
+                f"Final workflow step {active_step.step_order} ({active_step.department.name}) "
+                f"completed by {user.full_name}. Case marked RESOLVED."
+            )
+            if handoff_notes:
+                activity_msg += f" Summary: {handoff_notes}"
+
+            db.add(
+                CaseActivity(
+                    case_id=case.id,
+                    department_id=active_step.department_id,
+                    staff_user_id=user.id,
+                    update_type=ActivityUpdateType.WORKFLOW_HANDOFF,
+                    content=activity_msg,
+                    visibility=ActivityVisibility.STUDENT_VISIBLE,
+                    previous_status=prev_status,
+                    new_status=CaseStatus.RESOLVED,
+                )
+            )
+            create_notification(
+                db,
+                recipient_user_id=case.student_id,
+                case_id=case.id,
+                notification_type=NotificationType.CASE_STATUS_UPDATED,
+                title=f"Case {case.case_reference} resolved",
+                message="All departments in your support workflow have completed their actions.",
+            )
+
+        record_audit_event(
+            db,
+            actor_user_id=user.id,
+            action="WORKFLOW_STEP_COMPLETED",
+            resource_type="support_case",
+            resource_id=case.case_reference,
+            ip_address=ip_address,
+            details={
+                "completed_step": active_step.step_order,
+                "next_step": next_step.step_order if next_step else None,
             },
         )
         db.commit()

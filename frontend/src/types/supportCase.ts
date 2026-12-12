@@ -24,7 +24,27 @@ export type ActivityUpdateType =
   | "ASSIGNMENT"
   | "PARTICIPANT_ADDED"
   | "DEPARTMENT_SHARED"
-  | "ESCALATION";
+  | "ESCALATION"
+  | "WORKFLOW_HANDOFF";
+
+export type WorkflowStepStatus = "PENDING" | "ACTIVE" | "COMPLETED" | "SKIPPED";
+
+export interface CaseWorkflowStep {
+  id: string;
+  case_id: string;
+  step_order: number;
+  department_id: string;
+  department_code: string;
+  department_name: string;
+  title: string;
+  instructions: string;
+  status: WorkflowStepStatus;
+  handoff_notes: string | null;
+  activated_at: string | null;
+  completed_at: string | null;
+  completed_by_user_id: string | null;
+  completed_by_name: string | null;
+}
 
 export interface CaseDepartmentLink {
   id: string;
@@ -90,10 +110,15 @@ export interface SupportCaseStudent {
   chat_session_id: string | null;
   concern_category: ConcernCategory;
   urgency: UrgencyLevel;
+  is_emergency?: boolean;
+  emergency_reason?: string | null;
   primary_department_id: string;
   primary_department_name: string;
   primary_department_code: string;
   status: CaseStatus;
+  current_step_order?: number | null;
+  current_step_department_name?: string | null;
+  total_workflow_steps?: number;
   case_summary: string;
   created_at: string;
   updated_at: string;
@@ -102,6 +127,7 @@ export interface SupportCaseStudent {
 export interface SupportCaseStudentDetail extends SupportCaseStudent {
   original_concern: string;
   participating_departments: CaseDepartmentLink[];
+  workflow_steps?: CaseWorkflowStep[];
   updates: CaseActivity[];
 }
 
@@ -116,6 +142,8 @@ export interface SupportCaseStaff {
   case_summary: string;
   concern_category: ConcernCategory;
   urgency: UrgencyLevel;
+  is_emergency?: boolean;
+  emergency_reason?: string | null;
   primary_department_id: string;
   primary_department_code: string;
   primary_department_name: string;
@@ -123,6 +151,11 @@ export interface SupportCaseStaff {
   assigned_staff_id: string | null;
   assigned_professional_name: string | null;
   status: CaseStatus;
+  current_step_order?: number | null;
+  current_step_department_code?: string | null;
+  current_step_department_name?: string | null;
+  total_workflow_steps?: number;
+  my_department_step_status?: "YOUR_TURN" | "PENDING_PREVIOUS" | "COMPLETED" | null;
   requires_human_review: boolean;
   is_overdue: boolean;
   due_at: string | null;
@@ -148,6 +181,7 @@ export interface SupportCaseStaffDetail extends SupportCaseStaff {
   participants: CaseParticipant[];
   assignments: CaseAssignment[];
   activities: CaseActivity[];
+  workflow_steps?: CaseWorkflowStep[];
 }
 
 export interface CaseAssignRequest {
