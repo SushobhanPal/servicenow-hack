@@ -103,41 +103,59 @@ export function Login({ portalRole = "STUDENT" }: LoginProps) {
 
   return (
     <div className="login-wrapper">
-      <div className="login-card">
-        {/* Three Separated Role Entry Points */}
-        <nav
-          aria-label="Login Portals"
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(3, 1fr)",
-            gap: "0.45rem",
-            marginBottom: "1.25rem",
-          }}
-        >
-          <Link
-            to="/login/student"
-            className={`btn btn-sm ${portalRole === "STUDENT" ? "" : "btn-secondary"}`}
-          >
-            <GraduationCap size={14} /> Student
-          </Link>
-          <Link
-            to="/login/staff"
-            className={`btn btn-sm ${portalRole === "DEPARTMENT_STAFF" ? "" : "btn-secondary"}`}
-          >
-            <Building2 size={14} /> Staff
-          </Link>
-          <Link
-            to="/login/admin"
-            className={`btn btn-sm ${portalRole === "ADMIN" ? "" : "btn-secondary"}`}
-          >
-            <ShieldCheck size={14} /> Admin
-          </Link>
-        </nav>
+      <div className="login-decoration decoration-one" />
+      <div className="login-decoration decoration-two" />
 
-        <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", marginBottom: "0.4rem" }}>
-          <ShieldCheck size={24} color="#1d63dc" />
-          <h1 style={{ margin: 0, fontSize: "1.35rem" }}>{meta.title}</h1>
+      <div className="login-layout">
+        <div className="login-intro">
+          <div className="logo-mark">SC</div>
+          <div className="intro-label">University Student Support</div>
+          <h1>One place for every student concern.</h1>
+          <p className="intro-description">
+            Share what you&apos;re going through once. Our empathetic intake
+            assistant and routing agent connect the right university departments
+            in a single, trackable workflow.
+          </p>
+          <div className="intro-points">
+            <div>
+              <span>✓</span> Empathetic guided intake without repeating your story
+            </div>
+            <div>
+              <span>✓</span> Immediate priority escalation for emergencies
+            </div>
+            <div>
+              <span>✓</span> Live multi-department workflow tracking
+            </div>
+          </div>
         </div>
+
+        <div className="login-card">
+          {/* Three Separated Role Entry Points */}
+          <nav aria-label="Login Portals" className="login-tabs">
+            <Link
+              to="/login/student"
+              className={`login-tab${portalRole === "STUDENT" ? " selected" : ""}`}
+            >
+              <GraduationCap size={14} /> Student
+            </Link>
+            <Link
+              to="/login/staff"
+              className={`login-tab${portalRole === "DEPARTMENT_STAFF" ? " selected" : ""}`}
+            >
+              <Building2 size={14} /> Staff
+            </Link>
+            <Link
+              to="/login/admin"
+              className={`login-tab${portalRole === "ADMIN" ? " selected" : ""}`}
+            >
+              <ShieldCheck size={14} /> Admin
+            </Link>
+          </nav>
+
+          <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", marginBottom: "0.4rem" }}>
+            <ShieldCheck size={24} color="#17638f" />
+            <h1 style={{ margin: 0, fontSize: "1.45rem" }}>{meta.title}</h1>
+          </div>
         <p className="muted-text" style={{ marginBottom: "1.2rem" }}>
           {meta.subtitle}
         </p>
@@ -208,6 +226,7 @@ export function Login({ portalRole = "STUDENT" }: LoginProps) {
             New student? <Link to="/signup">Create a Student Account (Sign Up)</Link>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

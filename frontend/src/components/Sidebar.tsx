@@ -63,6 +63,15 @@ export function Sidebar() {
           </NavLink>
         </>
       )}
+
+      <div className="sidebar-help">
+        <div className="help-icon">?</div>
+        <strong>Confidential Routing</strong>
+        <p>
+          Concerns are shared only with authorized departments involved in your
+          support workflow.
+        </p>
+      </div>
     </aside>
   );
 }

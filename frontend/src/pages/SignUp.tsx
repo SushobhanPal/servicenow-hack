@@ -88,12 +88,37 @@ export function SignUp() {
 
   return (
     <div className="login-wrapper">
-      <div className="login-card">
-        <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", marginBottom: "0.5rem" }}>
-          <ShieldCheck size={26} color="#1d63dc" />
-          <h1 style={{ margin: 0, fontSize: "1.35rem" }}>
-            Student Sign Up
-          </h1>
+      <div className="login-decoration decoration-one" />
+      <div className="login-decoration decoration-two" />
+
+      <div className="login-layout">
+        <div className="login-intro">
+          <div className="logo-mark">SC</div>
+          <div className="intro-label">Student Registration</div>
+          <h1>Get support tailored to your needs.</h1>
+          <p className="intro-description">
+            Create your Student Connect account to chat confidentially, get
+            guided to the right campus departments, and track every step.
+          </p>
+          <div className="intro-points">
+            <div>
+              <span>✓</span> Private &amp; secure university account
+            </div>
+            <div>
+              <span>✓</span> Multi-department coordination in one case
+            </div>
+            <div>
+              <span>✓</span> Real-time status &amp; workflow updates
+            </div>
+          </div>
+        </div>
+
+        <div className="login-card">
+          <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", marginBottom: "0.5rem" }}>
+            <ShieldCheck size={24} color="#17638f" />
+            <h1 style={{ margin: 0, fontSize: "1.45rem" }}>
+              Student Sign Up
+            </h1>
         </div>
         <p className="muted-text" style={{ marginBottom: "1.25rem" }}>
           Create your university student support account.
@@ -219,6 +244,7 @@ export function SignUp() {
 
         <div className="auth-footer-link">
           Already have an account? <Link to="/login">Sign In</Link>
+        </div>
         </div>
       </div>
     </div>
